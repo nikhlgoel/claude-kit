@@ -1,0 +1,7 @@
+kit-backup/
+*.bak
+*.tmp
+*.kit-new
+*.prev
+node_modules/
+
