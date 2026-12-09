@@ -1,0 +1,200 @@
+# Install-ClaudeKit.ps1 - installs the Claude multi-profile kit for the current Windows user.
+#   Install.cmd                      double-click: interactive, asks before each optional step
+#   Install-ClaudeKit.ps1 -Yes       install everything recommended without asking
+#   Install-ClaudeKit.ps1 -DryRun    show what would happen, change nothing
+#   Install-ClaudeKit.ps1 -Uninstall remove the kit (files, theme mod, router, keeper, weekly task); profiles and data are NOT touched
+# Nothing here needs administrator rights, reads tokens, or sends data anywhere. Files that already exist and differ are backed up first.
+param([switch]$Yes, [switch]$DryRun, [switch]$Uninstall)
+$ErrorActionPreference = 'Stop'
+$Kit = $PSScriptRoot
+$UserHome = $env:USERPROFILE
+$Bin = Join-Path $UserHome '.local\bin'
+$CP = Join-Path $UserHome '.claude-profiles'
+$ManifestFile = Join-Path $Bin 'claude-kit-files.txt'
+$Startup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\claude-profile-keeper.vbs'
+$TaskName = 'Claude Doctor Weekly'
+$Enc = New-Object Text.UTF8Encoding($false)
+$Sandbox = [bool]$env:CLAUDE_KIT_SANDBOX   # test mode: only touches files under USERPROFILE; skips PATH, registry, Startup, scheduled task, shortcuts
+function Say($m) { Write-Host $m }
+function Step($m) { Write-Host ''; Write-Host "== $m" -ForegroundColor Cyan }
+function Ask([string]$q, [bool]$default) {
+    if ($Yes) { return $default }
+    $d = if ($default) { 'Y/n' } else { 'y/N' }
+    $a = Read-Host "$q [$d]"
+    if (-not $a) { return $default }
+    return ($a -match '^(y|yes|j|ja)$')
+}
+function Do-It([string]$what, [scriptblock]$act) { if ($DryRun) { Say "  (dry run) $what" } else { & $act; Say "  done: $what" } }
+function Do-System([string]$what, [scriptblock]$act) { if ($Sandbox) { Say "  (sandbox) skipped: $what" } else { Do-It $what $act } }
+
+function Get-RegistryProfiles { $rp = Join-Path $CP 'registry.json'; if (Test-Path $rp) { try { return @((Get-Content $rp -Raw -Encoding UTF8 | ConvertFrom-Json).profiles.PSObject.Properties) } catch { } }; return @() }
+function Get-ConfigDir($p) { if ($p.Value.config_dir) { return [string]$p.Value.config_dir }; return (Join-Path $CP $p.Name) }
+if ($PSVersionTable.PSVersion.Major -lt 5) { throw 'Windows PowerShell 5.1 or newer is required.' }
+$bad = @('C:\Windows\System32', 'C:\Windows') | Where-Object { $Kit -like "$_*" }
+if ($bad) { throw 'Run the installer from the unzipped kit folder, not from a system folder.' }
+
+# ---------------------------------------------------------------- uninstall
+if ($Uninstall) {
+    Step 'Uninstalling the kit (profiles, sign-ins and sessions are not touched)'
+    if (Test-Path (Join-Path $Bin 'install-claude-uri-router.ps1')) { Do-System 'unroute claude:// (restores the previous handler)' { & (Join-Path $Bin 'install-claude-uri-router.ps1') -Remove | Out-Null } }
+    # give every profile's own Claude Desktop build its original files back (the whole-window theme layer), while the tool that knows how is still here
+    $themeTool = Join-Path $Bin 'claude-app-theme.ps1'
+    if (Test-Path $themeTool) {
+        foreach ($p in (Get-RegistryProfiles)) {
+            $pexe = [string]$p.Value.desktop_exe
+            if ($pexe -and (Test-Path -LiteralPath $pexe)) { Do-System "restore the original Claude Desktop files of profile $($p.Name)" { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $themeTool -AppDir (Split-Path -Parent $pexe) -Remove } }
+        }
+    }
+    # only the keeper started from THIS install folder (never another copy, another user's, or one the sandbox test could see)
+    $keeperPath = [regex]::Escape((Join-Path $Bin 'claude-profile-keeper.ps1'))
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match $keeperPath -and $_.Name -match 'powershell' } | ForEach-Object { $pid0 = $_.ProcessId; Do-System "stop keeper (pid $pid0)" { Stop-Process -Id $pid0 -Force -ErrorAction SilentlyContinue } }
+    if (Test-Path $Startup) { Do-System 'remove keeper login entry' { Remove-Item $Startup -Force } }
+    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) { Do-System 'remove weekly check task' { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false } }
+    $modCopies = @((Join-Path $UserHome '.claude\skills\backdrop-themes'), (Join-Path $UserHome '.local\claude-kit\mods\backdrop-themes'))
+    foreach ($p in (Get-RegistryProfiles)) { $modCopies += (Join-Path (Get-ConfigDir $p) 'skills\backdrop-themes') }
+    foreach ($mod in ($modCopies | Select-Object -Unique)) { if (Test-Path -LiteralPath $mod) { Do-It "remove theme mod copy $mod" { Remove-Item -LiteralPath $mod -Recurse -Force } } }
+    if (Test-Path $ManifestFile) { foreach ($n in (Get-Content $ManifestFile -Encoding UTF8)) { $p = Join-Path $Bin $n; if ($n -and (Test-Path $p)) { Do-It "remove $n" { Remove-Item $p -Force } } }; Do-It 'remove manifest' { Remove-Item $ManifestFile -Force } }
+    $lt = Join-Path $CP 'launcher.txt'; if (Test-Path $lt) { Do-It 'remove launcher.txt' { Remove-Item $lt -Force } }
+    Say ''; Say 'Uninstalled. Backups of anything the installer replaced are in ~\.local\bin\kit-backup\ (restore by copying back).'
+    return
+}
+
+# ---------------------------------------------------------------- checks
+Step 'Checking this PC'
+$node = Get-Command node -ErrorAction SilentlyContinue
+if ($node) { Say "  Node.js: $((& node --version))" } else { Say '  Node.js: not found. Only claude-doctor and claude-usage need it (optional). Install the LTS from https://nodejs.org, then run this installer again.' }
+$desk = Join-Path $env:LOCALAPPDATA 'AnthropicClaude'
+$alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\claude-desktop.exe'
+$script:PackagedInstall = (-not (Test-Path $desk)) -and (Test-Path $alias)
+if (Test-Path $desk) { Say '  Claude Desktop: found (classic install)' }
+elseif ($script:PackagedInstall) { Say '  Claude Desktop: found (Windows package / Microsoft Store). Windows updates it; profiles are started through its claude-desktop.exe alias.' }
+else { Say '  Claude Desktop: not found. Install it from https://claude.ai/download and sign in once, then re-run (the kit still installs).' }
+Say "  Kit folder: $Kit"
+if ($DryRun) { Say '  DRY RUN: nothing will be changed.' }
+
+# ---------------------------------------------------------------- files
+Step 'Installing scripts to ~\.local\bin'
+$src = Join-Path $Kit 'bin'
+if (-not (Test-Path $src)) { throw "kit is incomplete: $src is missing" }
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'; $backed = $false
+$names = @()
+Do-It "create $Bin" { New-Item -ItemType Directory -Force $Bin | Out-Null }
+foreach ($f in (Get-ChildItem $src -File)) {
+    $names += $f.Name; $dst = Join-Path $Bin $f.Name
+    $differs = (Test-Path $dst) -and ((Get-FileHash $dst).Hash -ne (Get-FileHash $f.FullName).Hash)
+    if ($differs) { $bk = Join-Path $Bin "kit-backup\$stamp"; Do-It "back up existing $($f.Name)" { New-Item -ItemType Directory -Force $bk | Out-Null; Copy-Item $dst (Join-Path $bk $f.Name) -Force }; $backed = $true }
+    if (-not (Test-Path $dst) -or $differs) { Do-It "install $($f.Name)" { Copy-Item $f.FullName $dst -Force } }
+}
+$themeSrc = Join-Path $src 'app-theme'
+if (Test-Path $themeSrc) {
+    $themeDst = Join-Path $Bin 'app-theme'
+    foreach ($tf in (Get-ChildItem $themeSrc -File)) {
+        $names += ('app-theme\' + $tf.Name); $td = Join-Path $themeDst $tf.Name
+        if (-not (Test-Path $td) -or ((Get-FileHash $td).Hash -ne (Get-FileHash $tf.FullName).Hash)) { Do-It "install app-theme\$($tf.Name)" { New-Item -ItemType Directory -Force $themeDst | Out-Null; Copy-Item $tf.FullName $td -Force } }
+    }
+}
+Do-It 'record installed file list' { [IO.File]::WriteAllLines($ManifestFile, $names, $Enc) }
+$onPath = ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -contains $Bin
+if (-not $onPath) {
+    if (Ask 'Add ~\.local\bin to your PATH so you can type claude-doctor, claude-update, ... anywhere?' $true) {
+        Do-System 'add to user PATH' { [Environment]::SetEnvironmentVariable('Path', ((([Environment]::GetEnvironmentVariable('Path', 'User')).TrimEnd(';')) + ';' + $Bin), 'User') }
+        Say '  (open a NEW terminal window for the PATH change to apply)'
+    }
+}
+Do-It 'point the scripts at the kit launcher' { New-Item -ItemType Directory -Force $CP | Out-Null; [IO.File]::WriteAllText((Join-Path $CP 'launcher.txt'), (Join-Path $Bin 'claude-desktop-profile.cmd'), $Enc) }
+
+# ---------------------------------------------------------------- mod source
+$modSrc = Join-Path $Kit 'mods\backdrop-themes'
+$modStable = Join-Path $UserHome '.local\claude-kit\mods\backdrop-themes'
+$installMod = $false
+if (Test-Path $modSrc) {
+    Step 'Theme picker mod (backdrop-themes)'
+    $installMod = Ask 'Install the theme picker (type /backdrop in a Code session; needs a Claude Desktop that supports backdrops)?' $true
+    if ($installMod) { Do-It "keep a copy for new profiles at $modStable" { New-Item -ItemType Directory -Force $modStable | Out-Null; Copy-Item (Join-Path $modSrc '*') $modStable -Recurse -Force } }
+}
+# ---------------------------------------------------------------- profiles
+Step 'Profiles'
+$launcher = Join-Path $Bin 'claude-desktop-profile.cmd'
+$have = @()
+if (Test-Path (Join-Path $CP 'registry.json')) { try { $have = @((Get-Content (Join-Path $CP 'registry.json') -Raw -Encoding UTF8 | ConvertFrom-Json).profiles.PSObject.Properties.Name) } catch { } }
+if ($have.Count) { Say "  Existing profiles found: $($have -join ', ') (kept as they are)" }
+elseif (-not $DryRun) {
+    $names2 = if ($Yes) { 'main' } else { Read-Host 'Name your first profile (letters/digits, for example your own name; Enter for "main")' }
+    if (-not $names2) { $names2 = 'main' }
+    try { if ($Sandbox) { & $launcher add $names2 -NoShortcut } else { & $launcher add $names2 } } catch { Say "  could not create the profile: $($_.Exception.Message)" }
+} else { Say '  (dry run) would offer to create a first profile' }
+
+# ---------------------------------------------------------------- mod into every profile
+if ($installMod) {
+    Step 'Installing the theme picker into your profiles'
+    # A profile's Code sessions read skills from THAT profile's config folder, so each one needs its own copy.
+    $targets = @((Join-Path $UserHome '.claude\skills\backdrop-themes'))
+    foreach ($p in (Get-RegistryProfiles)) { $sk = Join-Path (Get-ConfigDir $p) 'skills'; if (-not (Test-Path $sk) -or -not (Get-Item $sk -Force).LinkType) { $targets += (Join-Path $sk 'backdrop-themes') } }
+    foreach ($t2 in ($targets | Select-Object -Unique)) { Do-It "install mod to $t2" { New-Item -ItemType Directory -Force $t2 | Out-Null; Copy-Item (Join-Path $modSrc '*') $t2 -Recurse -Force } }
+}
+# ---------------------------------------------------------------- own Desktop build = whole-window themes
+if ($installMod -and -not $DryRun) {
+    $unpackTool = Join-Path $Bin 'claude-app-unpack.ps1'
+    $todo = @(); foreach ($p in (Get-RegistryProfiles)) { $ex = [string]$p.Value.desktop_exe; if (-not ($ex -and (Test-Path -LiteralPath $ex))) { $todo += $p.Name } }
+    if ((Test-Path $unpackTool) -and $todo.Count) {
+        Step 'Optional: themes over the WHOLE Claude window (sidebar and top bar too)'
+        Say '  Claude Desktop only themes the chat area by itself. If a profile runs its OWN copy of Claude Desktop, the kit can paint your theme over the whole'
+        Say '  window in every session. That means a one-time download of about 320 MB from Anthropic (signature checked, no admin rights), and a small change'
+        Say '  to that profile''s own copy only: Windows then no longer shows Anthropic''s signature on that one file. The shared Claude install is never touched.'
+        Say '  Undo any time: claude-app-theme <name> -Remove, or this installer with -Uninstall. Later: claude-app-unpack <name>.'
+        $noDesktop = (-not (Test-Path $desk)) -and (-not $script:PackagedInstall)
+        if ($noDesktop) { Say '  Claude Desktop is not installed on this PC, so this step also installs it: the kit downloads Anthropic''s own signed copy for your profile.' }
+        foreach ($name in $todo) {
+            if (Ask "Run profile '$name' on its own Claude Desktop build with whole-window themes?" ($todo.Count -eq 1 -or $noDesktop)) {
+                Do-System "download and set up the own build for $name" { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $unpackTool $name }
+            }
+        }
+    }
+}
+# ---------------------------------------------------------------- optional system pieces
+Step 'Optional: sign-in links go to the right profile (claude:// router)'
+Say '  When a sign-in page says "open Claude", Windows may open the wrong profile. The router sends the link to the profile that is waiting.'
+Say '  It changes ONE per-user registry key (backup is saved; undo = this installer with -Uninstall). Start Claude Desktop once first so the key exists.'
+if ($script:PackagedInstall) { Say '  NOTE: the Windows package registers its own claude:// handler. Install the router only if sign-in links open the wrong profile, and run claude-doctor afterwards.' }
+if (Ask 'Install the router?' $false) { Do-System 'install router' { & (Join-Path $Bin 'install-claude-uri-router.ps1') | Out-Null } }
+
+Step 'Optional: profile keeper (restores your profiles after an update restart)'
+Say '  If Claude Desktop updates itself it can come back as a blank default window. The keeper (hidden, starts at login) closes it and reopens your profiles.'
+if (Ask 'Install the keeper?' $false) {
+    Do-System 'create login entry and start keeper' {
+        $vbs = @'
+' Starts the Claude profile keeper hidden at login (skips if one is already running).
+Set sh = CreateObject("WScript.Shell")
+Set wmi = GetObject("winmgmts:\\.\root\cimv2")
+Set procs = wmi.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE Name='powershell.exe' AND CommandLine LIKE '%claude-profile-keeper.ps1%'")
+If procs.Count = 0 Then
+  sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & sh.ExpandEnvironmentStrings("%USERPROFILE%") & "\.local\bin\claude-profile-keeper.ps1""", 0, False
+End If
+'@
+        New-Item -ItemType Directory -Force (Split-Path $Startup) | Out-Null
+        [IO.File]::WriteAllText($Startup, $vbs, $Enc)
+        Start-Process wscript.exe -ArgumentList '//B', '//Nologo', "`"$Startup`""
+    }
+}
+
+Step 'Optional: weekly health check (claude-doctor, read-only, logs to a file)'
+if (Ask 'Create the weekly check task (Mondays 10:00, runs when the PC is next on)?' $false) {
+    Do-System 'create scheduled task' {
+        $vbsPath = Join-Path $Bin 'claude-doctor-weekly.vbs'
+        schtasks /Create /TN $TaskName /TR "wscript.exe //B //Nologo `"$vbsPath`"" /SC WEEKLY /D MON /ST 10:00 /F | Out-Null
+        try { $t = Get-ScheduledTask -TaskName $TaskName; $s = $t.Settings; $s.StartWhenAvailable = $true; $s.DisallowStartIfOnBatteries = $false; $s.StopIfGoingOnBatteries = $false; Set-ScheduledTask -TaskName $TaskName -Settings $s | Out-Null } catch { }
+    }
+}
+
+# ---------------------------------------------------------------- finish
+Step 'Finished'
+if (-not $DryRun -and $node) {
+    Say '  Health check:'
+    try { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Bin 'claude-doctor.ps1') 2>&1 | Select-String 'warn|FAIL|Summary' | ForEach-Object { '    ' + $_.Line.Trim() } } catch { Say "    (doctor could not run: $($_.Exception.Message))" }
+}
+Say ''
+Say 'Next steps:'
+Say '  1. Open a NEW terminal. Commands: claude-desktop-profile list | add <name> | desktop <name>,  claude-doctor,  claude-update,  claude-usage'
+Say '  2. Start your profile (desktop shortcut "Claude - <Name>") and sign in once in that window.'
+Say '  3. In a Code session type /backdrop to pick a theme. With a profile on its own Claude Desktop build (claude-app-unpack <name>) the theme covers the whole window in every session.'
+Say '  4. Read README.md in this folder for updating, themes and undo.'
