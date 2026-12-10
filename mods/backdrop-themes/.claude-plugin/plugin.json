@@ -1,0 +1,1 @@
+{ "name": "backdrop-themes", "version": "0.2.0", "description": "Backdrop themes for the Code tab: click the Themes button above the prompt for visual previews, presets and a custom builder. /backdrop also works.", "types": "./types/index.d.ts" }
