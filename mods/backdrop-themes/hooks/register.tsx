@@ -728,6 +728,7 @@ const HINTS: Record<string, string> = {
 // the first tile of the gallery: a dashed outline with a plus, for "create your own"
 const REPO_URL = 'https://github.com/nikhlgoel/claude-kit', REPO_SLUG = 'nikhlgoel/claude-kit'
 // the GitHub mark (an octicon), drawn in a neutral light grey so it reads on any theme
+const BRAND = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 46"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5eead4"/><stop offset="0.55" stop-color="#8b7cf6"/><stop offset="1" stop-color="#f472b6"/></linearGradient></defs><rect x="2" y="3" width="40" height="40" rx="11" fill="url(#g)"/><path d="M22 11l2.6 7.4L32 21l-7.4 2.6L22 31l-2.6-7.4L12 21l7.4-2.6z" fill="#fff" fill-opacity="0.92"/><text x="54" y="25" font-family="Segoe UI,system-ui,sans-serif" font-size="22" font-weight="700" fill="#f4f5f7">Backdrop</text><text x="55" y="40" font-family="Segoe UI,system-ui,sans-serif" font-size="11.5" fill="#9aa0ab">Themes for your whole Claude window</text></svg>'
 const GH_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#c9ccd1" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>'
 const PLUS_TILE = wrap('<rect width="1600" height="900" fill="#1b1b1d"/><rect x="70" y="70" width="1460" height="760" rx="48" fill="none" stroke="#8b8b92" stroke-width="10" stroke-dasharray="44 30"/><path d="M800 290V610M640 450H960" stroke="#d97757" stroke-width="44" stroke-linecap="round"/>')
 
@@ -874,15 +875,13 @@ export const register: Register = on => {
     const space = (kids: any[]) => kids.map((k, i) => <Box key={'sp-' + i} marginRight={i < kids.length - 1 ? 1 : 0}>{k}</Box>)
     const Ln = Link ?? Text
     const footer = (
-      <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginTop={1}>
+      <Box flexDirection="row" alignItems="center" marginTop={1}>
+        <Svg source={GH_ICON} alt="GitHub" width={18} />
+        <Box marginLeft={1} marginRight={2}><Ln href={REPO_URL}>↗</Ln></Box>
         <Text dimColor>Saved automatically.</Text>
-        <Box flexDirection="row" alignItems="center">
-          <Svg source={GH_ICON} alt="GitHub" width={18} />
-          <Box marginLeft={1}><Ln href={REPO_URL}>↗</Ln></Box>
-        </Box>
       </Box>
     )
-    const warn = drawn === false ? <Text color="yellow">This Claude Desktop cannot draw themes behind the window yet, so nothing will show. Your choice is saved and applies automatically once it can.</Text> : null
+    const warn = null as any
 
     // ------------------------------------------------------------------------------------------------ editor: every change is live
     if (view === 'edit' && has) {
@@ -975,7 +974,7 @@ export const register: Register = on => {
       ...mine.map((m, i) => ({ key: 'mine-' + i, spec: { ...DEFAULTS, ...m.spec } as Spec, label: '★ ' + m.name, mineIdx: i })).filter(it => filter === 'all' || it.spec.mode === filter),
       ...shown.map(n => ({ key: n, spec: { ...DEFAULTS, ...PRESETS[n] } as Spec, label: n, mineIdx: -1 })),
     ]
-    const perRow = avail >= 700 ? 3 : 2, perPage = perRow * 2, gapCols = 2
+    const perRow = avail >= 700 ? 3 : 2, perPage = perRow * 3, gapCols = 2
     const pages = Math.max(1, Math.ceil(items.length / perPage)), page = Math.min(page0, pages - 1)
     const thumb = Math.floor((avail - gapCols * 9 * (perRow - 1)) / perRow) - 2
     const slice = items.slice(page * perPage, page * perPage + perPage)
@@ -995,21 +994,18 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom={1}>
-          <Box flexDirection="column">
-            <Text bold>Themes</Text>
-            <Text dimColor>{has ? 'Showing now: ' + curName + ' · ' + now.mode : "No theme set: the app's own look"}</Text>
-          </Box>
+          <Svg source={BRAND} alt="Backdrop themes" width={250} />
           {has ? <Box flexDirection="row">{space([
-            <Button key="edit-current" label="✎ Edit this theme" variant="primary" onPress={() => update($, viewAtom, () => 'edit')} />,
-            <Button key="theme-off" label="Remove theme" onPress={() => removeTheme($)} />,
+            <Button key="edit-current" label="✎ Edit" variant="primary" onPress={() => update($, viewAtom, () => 'edit')} />,
+            <Button key="theme-off" label="Remove" onPress={() => removeTheme($)} />,
           ])}</Box> : null}
         </Box>
-        {warn}
+        <Box marginBottom={1}><Text dimColor>{has ? 'Showing now: ' + curName + ' · ' + now.mode : "No theme set: the app's own look"}</Text></Box>
         <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom={1}>
           <Box flexDirection="row">{space(['all', 'dark', 'light'].map(f => <Button key={'filter-' + f} label={f === 'all' ? 'All' : f === 'dark' ? 'Dark' : 'Light'} variant={filter === f ? 'primary' : 'secondary'} onPress={() => { update($, filterAtom, () => f); update($, pageAtom, () => 0) }} />))}</Box>
           <Box flexDirection="row">{space([
-            <Button key="new-custom" label="+ Create your own" onPress={() => startCustom($, now, has)} />,
-            <Button key="surprise" label="🎲 Surprise me" onPress={() => surprise($, curName)} />,
+            <Button key="new-custom" label="+ Create" onPress={() => startCustom($, now, has)} />,
+            <Button key="surprise" label="🎲 Surprise" onPress={() => surprise($, curName)} />,
           ])}</Box>
         </Box>
         {chunk(slice, perRow).map((r, i) => <Box key={'row-' + i} flexDirection="row">{r.map(card)}</Box>)}

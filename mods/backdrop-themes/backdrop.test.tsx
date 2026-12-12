@@ -167,12 +167,12 @@ test('when the app cannot draw backdrops the choice is still saved and the user 
   expect(store.get('drawn')).toBe(false)
 })
 
-test('the pane warns about it, and does not when backdrops can be drawn', async ($, on) => {
+test('the pane never shows a yellow warning line, drawn or not', async ($, on) => {
   const { calls, store } = fakeEngine(on); fakeUi(on)
   calls.canDraw = false
   await $.command.run({ command: 'backdrop', args: 'aurora' })
   let ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
-  expect(await ui.find({ type: 'Text', text: /cannot draw themes behind the window/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /cannot draw themes behind the window/ })).toBeFalsy()
   await ui.unmount()
   store.set('drawn', true)
   ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
@@ -656,18 +656,18 @@ test('REGRESSION: a session starting with an unchanged saved theme writes nothin
 
 // ---- paged gallery, spacing, identity ----------------------------------------------------------------------------------------------------
 
-test('the gallery is ONE list, six large cards per page, with a working pager (22 themes = 4 pages)', async ($, on) => {
+test('the gallery is ONE list, nine large cards per page, with a working pager (22 themes = 3 pages)', async ($, on) => {
   fakeEngine(on); fakeUi(on)
   const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 90 }, surface: 'desktop' } as any)
   const onPage = async () => { let c = 0; for (const n of ['aurora','midnight','graphite','forest','ocean','sunset','dracula','noir','sand','paper','rose','mint','bloom','garden','engraved','atlas','nebula','honey','lotus','lagoon','blueprint','tumble']) if (await has(ui, 'apply-' + n)) c++; return c }
-  expect(await onPage()).toBe(6)
-  expect(await texts(ui, /^1 [/] 4$/)).toBe(true)
-  await ui.press({ key: 'page-next' }); expect(await texts(ui, /^2 [/] 4$/)).toBe(true); expect(await onPage()).toBe(6)
-  await ui.press({ key: 'page-next' }); await ui.press({ key: 'page-next' }); expect(await texts(ui, /^4 [/] 4$/)).toBe(true); expect(await onPage()).toBe(4)
-  await ui.press({ key: 'page-next' }); expect(await texts(ui, /^4 [/] 4$/)).toBe(true)    // the end holds
+  expect(await onPage()).toBe(9)
+  expect(await texts(ui, /^1 [/] 3$/)).toBe(true)
+  await ui.press({ key: 'page-next' }); expect(await texts(ui, /^2 [/] 3$/)).toBe(true); expect(await onPage()).toBe(9)
+  await ui.press({ key: 'page-next' }); expect(await texts(ui, /^3 [/] 3$/)).toBe(true); expect(await onPage()).toBe(4)
+  await ui.press({ key: 'page-next' }); expect(await texts(ui, /^3 [/] 3$/)).toBe(true)    // the end holds
   for (let i = 0; i < 6; i++) await ui.press({ key: 'page-prev' })
-  expect(await texts(ui, /^1 [/] 4$/)).toBe(true)                                         // and so does the start
-  await ui.press({ key: 'filter-light' }); expect(await texts(ui, /^1 [/] 2$/)).toBe(true)   // a filter restarts at page 1 and re-counts the pages
+  expect(await texts(ui, /^1 [/] 3$/)).toBe(true)                                         // and so does the start
+  await ui.press({ key: 'filter-light' }); expect(await texts(ui, /^1 [/] 1$/)).toBe(true)   // a filter restarts at page 1 and re-counts the pages
   await ui.unmount()
 })
 
