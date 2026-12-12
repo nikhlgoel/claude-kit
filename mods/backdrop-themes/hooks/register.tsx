@@ -23,6 +23,9 @@ type Spec = {
   intensity: number    // 0.3 to 3: how strongly the pattern is drawn
   vignette: number     // 0 to 1: darkened (or lightened) edges
   density: number      // 0.5 to 3: how many flowers, leaves, stars, bubbles
+  motion: 'still' | 'drift' | 'zoom' | 'sway'   // a very slow movement of the background; only the whole-window layer draws it
+  image: string        // full path of a picture on this PC used as the background ('' = none); only the whole-window layer draws it
+  native: boolean      // Claude's own look (no backdrop), in the chosen mode
 }
 type Saved = Spec & { name?: string }
 
@@ -51,9 +54,26 @@ const PRESETS: Record<string, Partial<Spec>> = {
   blueprint:{ mode: 'dark',  bg: '#0a2540', accent: '#7dd3fc', accent2: '#fbbf24', pattern: 'grid' },
   tumble:   { mode: 'light', bg: '#f2efe8', accent: '#7c3aed', accent2: '#f59e0b', pattern: 'hex' },
 }
-const DEFAULTS: Spec = { mode: 'dark', bg: '#1b1b1d', accent: '#d97757', accent2: '#8b8b92', pattern: 'none', text: '', blur: 14, opacity: 0.55, seed: 7, brightness: 1, contrast: 1, saturation: 1, intensity: 1.35, vignette: 0, density: 1 }
+const DEFAULTS: Spec = { mode: 'dark', bg: '#1b1b1d', accent: '#d97757', accent2: '#8b8b92', pattern: 'none', text: '', blur: 14, opacity: 0.55, seed: 7, brightness: 1, contrast: 1, saturation: 1, intensity: 1.35, vignette: 0, density: 1, motion: 'drift', image: '', native: false }
+const LIVE_ONLY: (keyof Spec)[] = ['motion', 'image', 'native']   // not part of the drawn scene, so they never change its fingerprint
 const PATTERNS = ['none', 'dots', 'grid', 'lines', 'stars', 'scribbles', 'waves', 'flowers', 'leaves', 'engraving', 'topo', 'hex', 'constellation', 'bubbles', 'mandala']
 const HEX = /^#[0-9a-fA-F]{6}$/
+const MOTIONS = ['still', 'drift', 'zoom', 'sway'] as const
+const MOTION_LABEL: Record<string, string> = { still: 'Still', drift: 'Drift', zoom: 'Zoom', sway: 'Sway' }
+// each ready-made theme starts with the movement that suits its pattern; it can be changed (or set to Still) in the editor
+const PATTERN_MOTION: Record<string, Spec['motion']> = { none: 'drift', waves: 'drift', topo: 'drift', lines: 'drift', bubbles: 'drift', stars: 'zoom', constellation: 'zoom', mandala: 'zoom', flowers: 'sway', leaves: 'sway', scribbles: 'sway', dots: 'still', grid: 'still', hex: 'still', engraving: 'still' }
+const specOf = (n: string): Spec => ({ ...DEFAULTS, motion: PATTERN_MOTION[(PRESETS[n] as Partial<Spec>).pattern ?? 'none'] ?? 'drift', ...PRESETS[n] }) as Spec
+// Claude's own dark and light looks, kept as the last cards so the theme layer can be switched off without removing anything
+const NATIVE: Record<string, { label: string; mode: 'light' | 'dark'; bg: string }> = {
+  'claude-dark': { label: 'Claude dark', mode: 'dark', bg: '#262624' },
+  'claude-light': { label: 'Claude light', mode: 'light', bg: '#faf9f5' },
+}
+const nativeSpec = (n: string): Spec => ({ ...DEFAULTS, mode: NATIVE[n]!.mode, bg: NATIVE[n]!.bg, native: true, motion: 'still', image: '', pattern: 'none' }) as Spec
+const IMG_RE = /[.](png|jpe?g|webp|avif|gif|bmp)$/i
+const MAX_IMG = 30 * 1024 * 1024
+const baseName = (p: string) => p.split(/[\\/]/).pop() || p
+const joinPath = (dir: string, name: string) => dir.replace(/[\\/]+$/, '') + (dir.includes('/') && !dir.includes('\\') ? '/' : '\\') + name
+const kb = (n: number) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB')
 const DRAFT0: Draft = { bg: '', accent: '', accent2: '', mode: 'dark', pattern: '', text: '', blur: '', opacity: '', seed: '', brightness: '', contrast: '', saturation: '', intensity: '', vignette: '', density: '' }
 // numeric controls: key, label, allowed range, the choices the picker offers
 const NUMS = [
@@ -79,6 +99,7 @@ const STEPS: Record<string, number[]> = {
   opacity: [0, 0.2, 0.35, 0.5, 0.6, 0.7, 0.8, 0.9, 1],
 }
 const nearest = (list: number[], v: number) => list.reduce((best, x, i) => (Math.abs(x - v) < Math.abs((list[best] as number) - v) ? i : best), 0)
+const pickAtom = atom({ plugin: 'backdrop-themes', key: 'pick' } as const, { dir: '', page: 0, msg: '' }, { shape: 'pick-1' })
 const draftAtom = atom({ plugin: 'backdrop-themes', key: 'draft' } as const, DRAFT0, { shape: 'draft-2' })
 const viewAtom = atom({ plugin: 'backdrop-themes', key: 'view' } as const, 'gallery', { shape: 'view-1' })
 const pageAtom = atom({ plugin: 'backdrop-themes', key: 'page' } as const, 0, { shape: 'page-1' })
@@ -597,13 +618,21 @@ const scene = (s: Spec) => wrap(sceneBody(s))
 // the live backdrop is rebuilt only when the spec changes (the app may ask for a redraw on every resize); previews of fixed presets are built once
 let liveKey = '', liveSvg = ''
 const liveScene = (s: Spec) => { const k = fingerprint(s); if (k !== liveKey) { liveSvg = scene(s); liveKey = k } return liveSvg }
+// Claude's own look as a card: flat surface, side panel, a few lines of text
+function nativeBody(s: Spec): string {
+  const dark = s.mode === 'dark', side = dark ? '#1f1e1d' : '#f0eee6', ink = dark ? '#ffffff' : '#000000'
+  const ln = (x: number, y: number, w: number, o: number) => `<rect x="${x}" y="${y}" width="${w}" height="22" rx="11" fill="${ink}" fill-opacity="${o}"/>`
+  return `<rect width="${W}" height="${H}" fill="${s.bg}"/><rect width="440" height="${H}" fill="${side}"/>` + ln(60, 90, 260, 0.2) + ln(60, 150, 200, 0.12) + ln(60, 210, 240, 0.12) + ln(60, 270, 180, 0.12) +
+    ln(560, 120, 700, 0.16) + ln(560, 180, 560, 0.1) + `<rect x="560" y="300" width="560" height="110" rx="40" fill="#d97757" fill-opacity="0.85"/>` + ln(560, 480, 820, 0.14) + ln(560, 540, 640, 0.1) +
+    `<rect x="560" y="680" width="960" height="90" rx="40" fill="none" stroke="${ink}" stroke-opacity="0.22" stroke-width="4"/>`
+}
 const thumbMemo = new Map<string, string>()
 function thumbSvg(s: Spec, label = ''): string {
   const k = fingerprint(s) + '|' + label
   let v = thumbMemo.get(k)
   if (v === undefined) {
     const cap = label ? `<defs><linearGradient id="kcp" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.74"/></linearGradient></defs><rect y="${H - 250}" width="${W}" height="250" fill="url(#kcp)"/><text x="52" y="${H - 52}" font-family="Segoe UI, Arial, sans-serif" font-size="150" font-weight="700" fill="#ffffff">${esc(label)}</text>` : ''
-    v = wrap(sceneBody(fit(s), true) + cap); if (thumbMemo.size > 80) thumbMemo.clear(); thumbMemo.set(k, v)
+    v = wrap((s.native ? nativeBody(s) : sceneBody(fit(s), true)) + cap); if (thumbMemo.size > 80) thumbMemo.clear(); thumbMemo.set(k, v)
   }
   return v
 }
@@ -637,6 +666,7 @@ function parse(args: string): { words: string[]; kv: Record<string, string> } {
 function build(base: Partial<Spec>, kv: Record<string, string>): { spec?: Spec; error?: string } {
   const s: Spec = { ...DEFAULTS, ...base }
   for (const k of ['bg', 'accent', 'accent2'] as const) if (kv[k] !== undefined) { if (!HEX.test(kv[k])) return { error: `${k} must be a color like #1a2b3c` }; s[k] = kv[k] }
+  if (kv.motion !== undefined) { if (!(MOTIONS as readonly string[]).includes(kv.motion)) return { error: 'motion must be still, drift, zoom or sway' }; s.motion = kv.motion as Spec['motion'] }
   if (kv.mode !== undefined) { if (kv.mode !== 'light' && kv.mode !== 'dark') return { error: 'mode must be light or dark' }; s.mode = kv.mode }
   if (kv.pattern !== undefined || kv.scribbles !== undefined) { const p = kv.pattern ?? 'scribbles'; if (!PATTERNS.includes(p)) return { error: 'pattern must be one of ' + PATTERNS.join(', ') }; s.pattern = p as Spec['pattern'] }
   if (kv.text !== undefined) s.text = kv.text.slice(0, 40)
@@ -654,7 +684,7 @@ function build(base: Partial<Spec>, kv: Record<string, string>): { spec?: Spec; 
 // The engine keeps a backdrop's drawing until the theme it was given changes. The arguments alone (tint, blur, opacity, mode) do not change when only the
 // pattern, text, seed or a slider does, so the scene's name carries a fingerprint of the WHOLE spec: any change is a new backdrop and is drawn again.
 function fingerprint(spec: Spec): string {
-  const text = (Object.keys(DEFAULTS) as (keyof Spec)[]).map(k => String(spec[k] ?? DEFAULTS[k])).join('|')
+  const text = (Object.keys(DEFAULTS) as (keyof Spec)[]).filter(k => !LIVE_ONLY.includes(k)).map(k => String(spec[k] ?? DEFAULTS[k])).join('|')
   let h = 5381
   for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0
   return h.toString(36)
@@ -703,6 +733,10 @@ async function show($: any, spec: Spec): Promise<boolean> {
   return !!r && r.isDrawn !== false
 }
 async function applySpec($: any, spec0: Spec, name: string): Promise<string | null> {
+  if (spec0.native) {   // Claude's own look: no backdrop at all, only the mode is kept
+    await $.store.set('spec', { ...spec0, name }); try { await $.theme.clear() } catch { /* nothing was set */ } await $.store.delete('scene'); await setIfChanged($, 'drawn', true)
+    return null
+  }
   const spec = fit(spec0)
   if (scene(spec).length > MAX_SVG) return 'scene too large'
   // A theme that is set stands for the session either way, so it is saved even when nothing can draw it right now.
@@ -732,6 +766,25 @@ const BRAND = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 46"><def
 const GH_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#c9ccd1" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>'
 const PLUS_TILE = wrap('<rect width="1600" height="900" fill="#1b1b1d"/><rect x="70" y="70" width="1460" height="760" rx="48" fill="none" stroke="#8b8b92" stroke-width="10" stroke-dasharray="44 30"/><path d="M800 290V610M640 450H960" stroke="#d97757" stroke-width="44" stroke-linecap="round"/>')
 
+// The pictures in a folder, newest first. Only names and sizes are read here; the theme layer opens the chosen file itself.
+async function listPictures($: any, dir: string): Promise<{ files: { name: string; size: number }[]; error: string }> {
+  if (!dir) return { files: [], error: 'Type the folder that holds your pictures.' }
+  try {
+    const all = (await $.fs.list(dir)) as { name: string; kind: string; size: number; mtimeMs: number }[]
+    const files = all.filter(f => f.kind === 'file' && IMG_RE.test(f.name) && f.size <= MAX_IMG).sort((a, b) => b.mtimeMs - a.mtimeMs).map(f => ({ name: f.name, size: f.size }))
+    return { files, error: files.length ? '' : 'No pictures (png, jpg, webp, avif, gif, bmp) in this folder.' }
+  } catch { return { files: [], error: 'That folder could not be opened.' } }
+}
+async function checkPicture($: any, path: string): Promise<string> {   // '' when usable, else the reason
+  if (!IMG_RE.test(path)) return 'Use a png, jpg, webp, avif, gif or bmp file.'
+  try { const st = await $.fs.stat(path); if (st.kind !== 'file') return 'That is not a file.'; if (st.size > MAX_IMG) return 'That picture is over 30 MB.'; return '' } catch { return 'That file could not be found.' }
+}
+async function openPicker($: any, image: string) {
+  const dir = image && /[\\/]/.test(image) ? image.replace(/[\\/][^\\/]*$/, '') : ''
+  await update($, pickAtom, () => ({ dir, page: 0, msg: '' }))
+  await update($, viewAtom, () => 'pick')
+}
+
 // keeps the typed-text fields in step with the theme that is actually applied
 async function syncDraft($: any, _s: Spec) { await update($, draftAtom, x => ({ ...x, bg: '', accent: '', accent2: '' })) }   // a theme was applied: whatever was half-typed is obsolete
 
@@ -756,14 +809,14 @@ async function removeTheme($: any) {
   await update($, revAtom, n => (n as number) + 1)
 }
 async function startCustom($: any, now: Spec, has: boolean) {
-  const base: Spec = has ? now : { ...DEFAULTS, mode: 'dark', bg: '#101820', accent: '#ff6b6b', accent2: '#ffd166', pattern: 'scribbles' }
+  const base: Spec = has && !now.native ? now : { ...DEFAULTS, mode: 'dark', bg: '#101820', accent: '#ff6b6b', accent2: '#ffd166', pattern: 'scribbles' }
   await commit($, base, 'custom')
   await update($, viewAtom, () => 'edit')
 }
 async function surprise($: any, curName: string) {
   const pool = Object.keys(PRESETS).filter(n => n !== curName)
   const n = pool[Math.floor(Math.random() * pool.length)] as string
-  await commit($, { ...DEFAULTS, ...PRESETS[n] } as Spec, n)
+  await commit($, specOf(n), n)
 }
 async function readMine($: any): Promise<Mine[]> { try { const m = await $.store.get('mine'); return Array.isArray(m) ? (m as Mine[]) : [] } catch { return [] } }
 async function saveMine($: any, now: Spec, raw: string) {
@@ -782,7 +835,7 @@ async function deleteMine($: any, i: number) {
 }
 
 const HELP =
-  'Type /backdrop (no arguments) for the visual picker. Typing also works: /backdrop <' + Object.keys(PRESETS).join('|') + '>  |  /backdrop custom bg=#101820 accent=#ff6b6b pattern=scribbles text="focus"  |  /backdrop glass blur=20 opacity=0.4  |  /backdrop adjust brightness=1.2 contrast=1.1 saturation=0.8 intensity=1.5 vignette=0.4 density=2  |  /backdrop off'
+  'Type /backdrop (no arguments) for the visual picker. Typing also works: /backdrop <' + Object.keys(PRESETS).concat(Object.keys(NATIVE)).join('|') + '>  |  /backdrop custom bg=#101820 accent=#ff6b6b pattern=scribbles text="focus"  |  /backdrop glass blur=20 opacity=0.4  |  /backdrop adjust brightness=1.2 contrast=1.1 saturation=0.8 intensity=1.5 vignette=0.4 density=2  |  /backdrop off'
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -790,7 +843,7 @@ export const register: Register = on => {
     const started = await next(e)
     try {
       const saved = (await $.store.get('spec')) as Saved | undefined
-      if (saved && saved.bg) {
+      if (saved && saved.bg && !saved.native) {
         const drawn = await show($, { ...DEFAULTS, ...saved } as Spec)
         await setIfChanged($, 'drawn', drawn)
       }
@@ -817,7 +870,8 @@ export const register: Register = on => {
       let base: Partial<Spec>
       if (w0 === 'glass' || w0 === 'adjust') base = cur
       else if (w0 === 'custom') base = { ...DEFAULTS }
-      else if (PRESETS[w0]) base = PRESETS[w0]
+      else if (PRESETS[w0]) base = specOf(w0)
+      else if (NATIVE[w0]) base = nativeSpec(w0)
       else return { text: `Unknown theme "${w0}". ` + HELP }
       const { spec, error } = build(base, kv)
       if (!spec) return { text: 'Not applied: ' + error }
@@ -833,7 +887,7 @@ export const register: Register = on => {
     if (!isOurScene((e.props as any).scene ?? (e.props as any).id)) return next(e)
     let spec: Saved | undefined
     try { spec = (await $.store.get('spec')) as Saved | undefined } catch { spec = undefined }
-    if (!spec || !spec.bg) return next(e)
+    if (!spec || !spec.bg || spec.native) return next(e)
     spec = fit({ ...DEFAULTS, ...spec })   // a theme saved by an older version has no brightness/density/...: fill them in, never draw NaN
     const { Svg } = $.ui.resolve(e) as any
     return <Svg source={liveScene(spec)} alt={`Background theme: ${spec.name ?? spec.pattern}`} />
@@ -882,6 +936,58 @@ export const register: Register = on => {
       </Box>
     )
     const warn = null as any
+
+    // ------------------------------------------------------------------------------------------------ picture picker: a folder, a list, one click
+    if (view === 'pick' && has) {
+      const pk = (await read($, pickAtom)) as { dir: string; page: number; msg: string }
+      let dir = pk.dir
+      if (!dir) { try { const h = await $.env.get('USERPROFILE'); dir = h ? h + '\\Pictures' : '' } catch { dir = '' } }
+      const found = await listPictures($, dir)
+      const per = 6, ppages = Math.max(1, Math.ceil(found.files.length / per)), pp = Math.min(pk.page || 0, ppages - 1)
+      const rows = found.files.slice(pp * per, pp * per + per)
+      const choose = async (path: string) => {
+        const why = await checkPicture($, path)
+        if (why) { await update($, pickAtom, x => ({ ...(x as any), msg: why })); return }
+        await update($, pickAtom, x => ({ ...(x as any), msg: '' }))
+        await tune($, now, curName, { image: path })
+        await update($, viewAtom, () => 'edit')
+      }
+      const typed = async (v0: string) => {
+        const v = v0.trim().replace(/^["']|["']$/g, '')
+        if (!v) return
+        if (IMG_RE.test(v)) { await choose(v); return }
+        await update($, pickAtom, () => ({ dir: v, page: 0, msg: '' }))
+      }
+      const setPage = (p: number) => update($, pickAtom, x => ({ ...(x as any), dir, page: Math.max(0, Math.min(ppages - 1, p)) }))
+      return (
+        <Box flexDirection="column">
+          <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom={1}>
+            <Button key="pick-back" label="← Back" onPress={() => update($, viewAtom, () => 'edit')} />
+            <Text bold>Choose a picture</Text>
+            <Text> </Text>
+          </Box>
+          <Box marginBottom={1}><Text dimColor>Pick one from the folder below, or type another folder or the full path of a picture and press Enter.</Text></Box>
+          <Box marginBottom={1}><Input key="in-folder" value={dir} placeholder={'C:\\Users\\you\\Pictures'} onSubmit={(v: string) => typed(v)} /></Box>
+          {pk.msg ? <Box marginBottom={1}><Text color="red">{pk.msg}</Text></Box> : null}
+          {found.error ? <Box marginBottom={1}><Text dimColor>{found.error}</Text></Box> : null}
+          {rows.map((f, i) => (
+            <Box key={'pf-' + i} flexDirection="row" alignItems="center" marginBottom={1}>
+              <Box marginRight={2}><Button key={'pick-' + i} label="Use" variant="primary" onPress={() => choose(joinPath(dir, f.name))} /></Box>
+              <Text>{f.name}</Text><Box marginLeft={1}><Text dimColor>{kb(f.size)}</Text></Box>
+            </Box>
+          ))}
+          {ppages > 1 ? (
+            <Box flexDirection="row" justifyContent="center" alignItems="center" marginTop={1}>{space([
+              <Button key="pick-prev" label="‹ Previous" onPress={() => setPage(pp - 1)} />,
+              <Text bold>{pp + 1} / {ppages}</Text>,
+              <Button key="pick-next" label="Next ›" onPress={() => setPage(pp + 1)} />,
+            ])}</Box>
+          ) : null}
+          <Box marginTop={1}><Text dimColor>Pictures stay on this PC. Very large ones are resized for the window; files over 30 MB are skipped.</Text></Box>
+          {footer}
+        </Box>
+      )
+    }
 
     // ------------------------------------------------------------------------------------------------ editor: every change is live
     if (view === 'edit' && has) {
@@ -937,6 +1043,17 @@ export const register: Register = on => {
       ])
       const light = group('Light and contrast', [bar('brightness', 'Brightness'), bar('contrast', 'Contrast'), bar('saturation', 'Color strength'), bar('vignette', 'Edge shading')])
       const glass = group('Glass panels', [bar('blur', 'Glass blur'), bar('opacity', 'Panel opacity')])
+      const motionG = group('Live effect', [
+        row('Motion', <Box flexDirection="row">{space(MOTIONS.map(m => <Button key={'motion-' + m} label={MOTION_LABEL[m]} variant={now.motion === m ? 'primary' : 'secondary'} onPress={() => adjust({ motion: m })} />))}</Box>),
+        <Text key="motion-hint" dimColor>A very slow, subtle movement of the background. Choose Still for a plain picture.</Text>,
+      ])
+      const pic = group('Picture', [
+        row('Your picture', <Box flexDirection="row" alignItems="center">{space([
+          <Text key="pic-name">{now.image ? baseName(now.image) : 'none (the pattern is used)'}</Text>,
+          <Button key="pick-open" label={now.image ? 'Change…' : 'Choose a picture…'} onPress={() => openPicker($, now.image)} />,
+          ...(now.image ? [<Button key="pick-none" label="Remove" onPress={() => adjust({ image: '' })} />] : []),
+        ])}</Box>),
+      ])
       const keep = group('Keep this theme', [<Input key="save-name" placeholder="Name it, then press Enter" submitLabel="Save" onSubmit={(v: string) => saveMine($, now, v)} />])
       return (
         <Box flexDirection="column">
@@ -944,7 +1061,7 @@ export const register: Register = on => {
             <Button key="back" label="← All themes" onPress={() => update($, viewAtom, () => 'gallery')} />
             <Text bold>Editing: {curName}</Text>
             <Box flexDirection="row">{space([
-              PRESETS[curName] ? <Button key="reset-preset" label="Reset" onPress={() => commit($, { ...DEFAULTS, ...PRESETS[curName] } as Spec, curName)} /> : <Text> </Text>,
+              PRESETS[curName] ? <Button key="reset-preset" label="Reset" onPress={() => commit($, specOf(curName), curName)} /> : <Text> </Text>,
               <Button key="theme-off" label="Remove" onPress={() => removeTheme($)} />,
             ])}</Box>
           </Box>
@@ -958,10 +1075,10 @@ export const register: Register = on => {
           </Box>
           {two ? (
             <Box flexDirection="row" alignItems="flex-start">
-              <Box flexDirection="column" marginRight={2}>{style}{colors}</Box>
-              <Box flexDirection="column">{light}{glass}{keep}</Box>
+              <Box flexDirection="column" marginRight={2}>{style}{pic}{colors}</Box>
+              <Box flexDirection="column">{light}{motionG}{glass}{keep}</Box>
             </Box>
-          ) : <Box flexDirection="column">{style}{colors}{light}{glass}{keep}</Box>}
+          ) : <Box flexDirection="column">{style}{pic}{colors}{light}{motionG}{glass}{keep}</Box>}
           {footer}
         </Box>
       )
@@ -972,7 +1089,8 @@ export const register: Register = on => {
     type Item = { key: string; spec: Spec; label: string; mineIdx: number }
     const items: Item[] = [
       ...mine.map((m, i) => ({ key: 'mine-' + i, spec: { ...DEFAULTS, ...m.spec } as Spec, label: '★ ' + m.name, mineIdx: i })).filter(it => filter === 'all' || it.spec.mode === filter),
-      ...shown.map(n => ({ key: n, spec: { ...DEFAULTS, ...PRESETS[n] } as Spec, label: n, mineIdx: -1 })),
+      ...shown.map(n => ({ key: n, spec: specOf(n), label: n, mineIdx: -1 })),
+      ...Object.keys(NATIVE).filter(n => filter === 'all' || NATIVE[n]!.mode === filter).map(n => ({ key: n, spec: nativeSpec(n), label: NATIVE[n]!.label, mineIdx: -1 })),
     ]
     const perRow = avail >= 700 ? 3 : 2, perPage = perRow * 3, gapCols = 2
     const pages = Math.max(1, Math.ceil(items.length / perPage)), page = Math.min(page0, pages - 1)
@@ -981,8 +1099,8 @@ export const register: Register = on => {
     const activeName = (it: Item) => has && (it.mineIdx >= 0 ? curName === (mine[it.mineIdx] as Mine).name : curName === it.key)
     const card = (it: Item) => (
       <Box key={'card-' + it.key} flexDirection="column" marginRight={gapCols} marginBottom={1}>
-        <Svg source={thumbSvg(it.spec, it.label)} alt={'Theme ' + it.label + ': ' + it.spec.mode + ', ' + it.spec.pattern} width={thumb} />
-        <Box marginTop={0}><Text dimColor>{it.spec.mode} · {it.spec.pattern === 'none' ? 'aurora' : it.spec.pattern}</Text></Box>
+        <Svg source={thumbSvg(it.spec, it.label)} alt={'Theme ' + it.label + ': ' + it.spec.mode + (it.spec.native ? ', Claude default' : ', ' + it.spec.pattern)} width={thumb} />
+        <Box marginTop={0}><Text dimColor>{it.spec.native ? 'Claude default · ' + it.spec.mode : it.spec.mode + ' · ' + (it.spec.pattern === 'none' ? 'aurora' : it.spec.pattern)}</Text></Box>
         <Box flexDirection="row" alignItems="center">{space([
           <Button key={'apply-' + it.key} label={activeName(it) ? 'In use' : 'Apply'} variant={activeName(it) ? 'primary' : 'secondary'} onPress={() => commit($, it.spec, it.mineIdx >= 0 ? (mine[it.mineIdx] as Mine).name : it.key)} />,
           it.mineIdx >= 0 ? <Button key={'del-mine-' + it.mineIdx} label="✕" onPress={() => deleteMine($, it.mineIdx)} /> : <Text> </Text>,
@@ -996,11 +1114,11 @@ export const register: Register = on => {
         <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom={1}>
           <Svg source={BRAND} alt="Backdrop themes" width={250} />
           {has ? <Box flexDirection="row">{space([
-            <Button key="edit-current" label="✎ Edit" variant="primary" onPress={() => update($, viewAtom, () => 'edit')} />,
+            ...(now.native ? [] : [<Button key="edit-current" label="✎ Edit" variant="primary" onPress={() => update($, viewAtom, () => 'edit')} />]),
             <Button key="theme-off" label="Remove" onPress={() => removeTheme($)} />,
           ])}</Box> : null}
         </Box>
-        <Box marginBottom={1}><Text dimColor>{has ? 'Showing now: ' + curName + ' · ' + now.mode : "No theme set: the app's own look"}</Text></Box>
+        <Box marginBottom={1}><Text dimColor>{has ? 'Showing now: ' + (NATIVE[curName] ? NATIVE[curName]!.label : curName + ' · ' + now.mode) : "No theme set: the app's own look"}</Text></Box>
         <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom={1}>
           <Box flexDirection="row">{space(['all', 'dark', 'light'].map(f => <Button key={'filter-' + f} label={f === 'all' ? 'All' : f === 'dark' ? 'Dark' : 'Light'} variant={filter === f ? 'primary' : 'secondary'} onPress={() => { update($, filterAtom, () => f); update($, pageAtom, () => 0) }} />))}</Box>
           <Box flexDirection="row">{space([

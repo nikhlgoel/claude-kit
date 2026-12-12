@@ -18,7 +18,7 @@ function fakeEngine(on: any) {
   on('store.set', (_: any, e: any) => { store.set(e.key, e.value); calls.keys.push(e.key); return { value: undefined } })
   on('store.delete', (_: any, e: any) => { store.delete(e.key); return { value: undefined } })
   on('theme.set', (_: any, e: any) => { calls.set.push(e); return { value: calls.canDraw ? { isDrawn: true, requestId: 'r1' } : { isDrawn: false, reason: 'no attached desktop or mobile client says it draws backdrops' } } })
-  on('env.get', (_: any, e: any) => ({ value: e.name === 'CLAUDE_KIT_APP_THEME' && calls.appLayer ? '1' : undefined }))
+  on('env.get', (_: any, e: any) => ({ value: e.name === 'CLAUDE_KIT_APP_THEME' && calls.appLayer ? '1' : e.name === 'USERPROFILE' ? 'C:\\Users\\tester' : undefined }))
   on('theme.clear', () => { calls.clear++; return { value: { isDrawn: true, requestId: 'r1' } } })
   return { store, calls }
 }
@@ -704,4 +704,121 @@ test('buttons that sit side by side are separated by a real gap (filters, action
   const ed = JSON.stringify(await ui.find({ type: 'Box' } as any))
   expect((ed.match(/"marginRight":1/g) || []).length).toBeGreaterThanOrEqual(3)
   await ui.unmount()
+})
+
+
+// ---- v0.2: live effect, Claude's own look, pictures ----------------------------------------------------------------------------------------------
+
+test('each ready-made theme starts with a movement that suits it; a typed motion is validated', async ($, on) => {
+  const { store } = fakeEngine(on)
+  for (const [name, want] of [['aurora', 'drift'], ['midnight', 'zoom'], ['garden', 'sway'], ['engraved', 'still']] as const) {
+    await $.command.run({ command: 'backdrop', args: name })
+    expect((store.get('spec') as any).motion).toBe(want)
+  }
+  await $.command.run({ command: 'backdrop', args: 'custom motion=sway' })
+  expect((store.get('spec') as any).motion).toBe('sway')
+  const r: any = await $.command.run({ command: 'backdrop', args: 'custom motion=wobble' })
+  expect(JSON.stringify(r)).toMatch(/Not applied/)
+  expect((store.get('spec') as any).motion).toBe('sway')   // the bad one changed nothing
+})
+
+test('the editor has a Live effect group: one click changes the motion, Still turns it off', async ($, on) => {
+  const { store } = fakeEngine(on); fakeUi(on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await ui.press({ key: 'new-custom' })
+  for (const m of ['still', 'drift', 'zoom', 'sway']) expect(await has(ui, 'motion-' + m)).toBe(true)
+  await ui.press({ key: 'motion-zoom' }); expect((store.get('spec') as any).motion).toBe('zoom')
+  await ui.press({ key: 'motion-still' }); expect((store.get('spec') as any).motion).toBe('still')
+  expect(await texts(ui, /very slow, subtle movement/)).toBe(true)
+  await ui.unmount()
+})
+
+test('Claude default dark and light are the last cards; choosing one removes the backdrop but keeps the mode', async ($, on) => {
+  const { store, calls } = fakeEngine(on); fakeUi(on)
+  await $.command.run({ command: 'backdrop', args: 'aurora' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  expect(await reveal(ui, 'apply-claude-dark')).toBe(true)
+  expect(await reveal(ui, 'apply-claude-light')).toBe(true)
+  const before = calls.clear
+  await ui.press({ key: 'apply-claude-light' })
+  const sp: any = store.get('spec')
+  expect(sp.native).toBe(true); expect(sp.mode).toBe('light'); expect(sp.name).toBe('claude-light')
+  expect(calls.clear).toBe(before + 1)                 // the engine's own backdrop is cleared
+  expect(store.get('scene')).toBeUndefined()           // nothing is left for the window layer to paint
+  expect(await texts(ui, /Showing now: Claude light/)).toBe(true)
+  expect(await has(ui, 'edit-current')).toBe(false)    // nothing to tune on the app's own look
+  expect(await has(ui, 'theme-off')).toBe(true)
+  await ui.press({ key: 'filter-dark' })
+  expect(await reveal(ui, 'apply-claude-dark')).toBe(true); expect(await reveal(ui, 'apply-claude-light')).toBe(false)
+  await ui.unmount()
+})
+
+test('after Claude default, any theme (or /backdrop claude-dark) takes over again, and the command works too', async ($, on) => {
+  const { store } = fakeEngine(on)
+  await $.command.run({ command: 'backdrop', args: 'claude-dark' })
+  expect((store.get('spec') as any).native).toBe(true)
+  await $.command.run({ command: 'backdrop', args: 'forest' })
+  expect((store.get('spec') as any).native).toBe(false)
+  expect(store.get('scene')).toBeDefined()
+})
+
+test('a session that starts with Claude default saved draws no backdrop', async ($, on) => {
+  const { store, calls } = fakeEngine(on)
+  store.set('spec', { ...({ mode: 'dark', bg: '#262624', accent: '#d97757', accent2: '#8b8b92', pattern: 'none', native: true, name: 'claude-dark' } as any) })
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(calls.set.length).toBe(0)
+})
+
+test('the picture picker lists the images of a folder, newest first, and one click uses it', async ($, on) => {
+  const { store } = fakeEngine(on); fakeUi(on)
+  on('fs.list', () => ({ value: [
+    { name: 'a.png', kind: 'file', size: 1000, mtimeMs: 2, isLink: false },
+    { name: 'notes.txt', kind: 'file', size: 10, mtimeMs: 9, isLink: false },
+    { name: 'huge.jpg', kind: 'file', size: 40 * 1024 * 1024, mtimeMs: 8, isLink: false },
+    { name: 'b.JPG', kind: 'file', size: 2048, mtimeMs: 5, isLink: false },
+    { name: 'sub', kind: 'dir', size: 0, mtimeMs: 7, isLink: false },
+  ] }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 1000, mtimeMs: 1, isLink: false } }))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await ui.press({ key: 'new-custom' })
+  expect(await texts(ui, /none \(the pattern is used\)/)).toBe(true)
+  await ui.press({ key: 'pick-open' })
+  expect(await has(ui, 'pick-0')).toBe(true); expect(await has(ui, 'pick-1')).toBe(true); expect(await has(ui, 'pick-2')).toBe(false)   // text, folder and the 40 MB file are left out
+  expect(await texts(ui, /^b[.]JPG$/)).toBe(true)      // newest first
+  await ui.press({ key: 'pick-0' })
+  expect((store.get('spec') as any).image).toBe('C:\\Users\\tester\\Pictures\\b.JPG')
+  expect(await has(ui, 'pick-open')).toBe(true)        // back in the editor
+  expect(await texts(ui, /^b[.]JPG$/)).toBe(true)
+  await ui.press({ key: 'pick-none' })
+  expect((store.get('spec') as any).image).toBe('')
+  await ui.unmount()
+})
+
+test('a typed path is checked: only an existing image file under the size limit is accepted', async ($, on) => {
+  const { store } = fakeEngine(on); fakeUi(on)
+  on('fs.list', () => ({ value: [] }))
+  on('fs.stat', (_: any, e: any) => { if (String(e.path).includes('missing')) throw new Error('ENOENT'); return { value: { kind: 'file', size: String(e.path).includes('big') ? 50 * 1024 * 1024 : 5000, mtimeMs: 1, isLink: false } } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await ui.press({ key: 'new-custom' }); await ui.press({ key: 'pick-open' })
+  await ui.input({ key: 'in-folder', text: 'C:\\x\\notes.txt', kind: 'submit' } as any)
+  expect((store.get('spec') as any).image).toBe('')
+  await ui.input({ key: 'in-folder', text: 'C:\\x\\missing.png', kind: 'submit' } as any)
+  expect(await texts(ui, /could not be found/)).toBe(true); expect((store.get('spec') as any).image).toBe('')
+  await ui.input({ key: 'in-folder', text: 'C:\\x\\big.png', kind: 'submit' } as any)
+  expect(await texts(ui, /over 30 MB/)).toBe(true); expect((store.get('spec') as any).image).toBe('')
+  await ui.input({ key: 'in-folder', text: '"C:\\x\\mine.webp"', kind: 'submit' } as any)   // quotes from "Copy as path" are stripped
+  expect((store.get('spec') as any).image).toBe('C:\\x\\mine.webp')
+  await ui.unmount()
+})
+
+test('a picture and the motion never change the drawn scene, so a motion click does not rewrite it', async ($, on) => {
+  const { store, calls } = fakeEngine(on); fakeUi(on)
+  await $.command.run({ command: 'backdrop', args: 'custom pattern=stars' })
+  const key = (store.get('scene') as any).key
+  const setsBefore = calls.set.length
+  await $.command.run({ command: 'backdrop', args: 'adjust motion=zoom' })
+  expect((store.get('scene') as any).key).toBe(key)
+  expect((store.get('spec') as any).motion).toBe('zoom')
+  expect(calls.set.length).toBeGreaterThanOrEqual(setsBefore)
 })
