@@ -19,6 +19,6 @@ export type Draft = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'backdrop-themes': { draft: Shaped<Draft>; rev: Shaped<number>; view: Shaped<string>; filter: Shaped<string> }
+    'backdrop-themes': { draft: Shaped<Draft>; rev: Shaped<number>; view: Shaped<string>; filter: Shaped<string>; page: Shaped<number> }
   }
 }

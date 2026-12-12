@@ -81,6 +81,7 @@ const STEPS: Record<string, number[]> = {
 const nearest = (list: number[], v: number) => list.reduce((best, x, i) => (Math.abs(x - v) < Math.abs((list[best] as number) - v) ? i : best), 0)
 const draftAtom = atom({ plugin: 'backdrop-themes', key: 'draft' } as const, DRAFT0, { shape: 'draft-2' })
 const viewAtom = atom({ plugin: 'backdrop-themes', key: 'view' } as const, 'gallery', { shape: 'view-1' })
+const pageAtom = atom({ plugin: 'backdrop-themes', key: 'page' } as const, 0, { shape: 'page-1' })
 const filterAtom = atom({ plugin: 'backdrop-themes', key: 'filter' } as const, 'all', { shape: 'filter-1' })
 const revAtom = atom({ plugin: 'backdrop-themes', key: 'rev' } as const, 0, { shape: 'rev-1' })
 
@@ -725,6 +726,9 @@ const HINTS: Record<string, string> = {
   opacity: 'How see-through panels and the sidebar are.',
 }
 // the first tile of the gallery: a dashed outline with a plus, for "create your own"
+const REPO_URL = 'https://github.com/nikhlgoel/claude-kit', REPO_SLUG = 'nikhlgoel/claude-kit'
+// the GitHub mark (an octicon), drawn in a neutral light grey so it reads on any theme
+const GH_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#c9ccd1" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>'
 const PLUS_TILE = wrap('<rect width="1600" height="900" fill="#1b1b1d"/><rect x="70" y="70" width="1460" height="760" rx="48" fill="none" stroke="#8b8b92" stroke-width="10" stroke-dasharray="44 30"/><path d="M800 290V610M640 450H960" stroke="#d97757" stroke-width="44" stroke-linecap="round"/>')
 
 // keeps the typed-text fields in step with the theme that is actually applied
@@ -836,7 +840,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     await read($, revAtom)   // subscribes the pane: bumping it redraws everything (after Apply, an adjustment, a save)
-    const { Box, Text, Button, Select, Input, Svg } = $.ui.resolve(e) as any
+    const { Box, Text, Button, Select, Input, Svg, Link } = $.ui.resolve(e) as any
     if (e.surface === 'terminal' || !Svg) {
       // a terminal cannot draw the SVG previews: say how to use the picker there instead of drawing a broken pane
       return (
@@ -849,6 +853,7 @@ export const register: Register = on => {
     }
     const view = (await read($, viewAtom)) as string
     const filter = (await read($, filterAtom)) as string
+    const page0 = Number(await read($, pageAtom)) || 0
     const d = { ...DRAFT0, ...((await read($, draftAtom)) as Draft) }
     let cur: Saved | undefined
     try { cur = (await $.store.get('spec')) as Saved | undefined } catch { cur = undefined }
@@ -861,15 +866,22 @@ export const register: Register = on => {
     try { drawn = await $.store.get('drawn') } catch { drawn = undefined }
     const names = Object.keys(PRESETS)
     const adjust = (patch: Partial<Spec>) => tune($, now, has ? curName : 'custom', patch)
-    // Layout rule: no automatic wrapping and no percentage widths (the surface does not honor them). Thumbnails sit in explicit rows whose count and size
-    // are worked out from the width the surface reports (about 9 px per column), so the grid fills the panel exactly; the editor uses two explicit columns.
+    // Layout rule: no automatic wrapping and no percentage widths (the surface does not honor them). Sizes are worked out from the width the surface
+    // reports (about 9 px per column). Buttons that sit side by side always get a real gap (space()), never touch.
     const cols = Number((e.props as any).bodyColumns) || 90
-    const avail = cols * 9 - 12, gap = 9
-    const per = avail >= 760 ? 6 : avail >= 600 ? 5 : avail >= 460 ? 4 : 3
-    const thumb = Math.floor((avail - gap * (per - 1)) / per) - 2
-    const heroW = avail >= 700 ? 250 : 190
+    const avail = cols * 9 - 12
     const two = avail >= 640
-    const chunk = <T,>(a: T[], n: number): T[][] => { const o: T[][] = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o }
+    const space = (kids: any[]) => kids.map((k, i) => <Box key={'sp-' + i} marginRight={i < kids.length - 1 ? 1 : 0}>{k}</Box>)
+    const Ln = Link ?? Text
+    const footer = (
+      <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginTop={1}>
+        <Text dimColor>Your theme applies to every session and stays when Claude is closed and opened again.</Text>
+        <Box flexDirection="row" alignItems="center">
+          <Svg source={GH_ICON} alt="GitHub" width={18} />
+          <Box marginLeft={1}><Ln href={REPO_URL}>{REPO_SLUG}</Ln></Box>
+        </Box>
+      </Box>
+    )
     const warn = drawn === false ? <Text color="yellow">This Claude Desktop cannot draw themes behind the window yet, so nothing will show. Your choice is saved and applies automatically once it can.</Text> : null
 
     // ------------------------------------------------------------------------------------------------ editor: every change is live
@@ -881,15 +893,15 @@ export const register: Register = on => {
           {control}
         </Box>
       )
-      // a bar of ticks: click a tick to jump there, or step with - and +
+      // a bar of ticks: click a tick to jump there, or step with - and +. The ticks sit together as one bar; - and + stand apart from it.
       const bar = (id: 'brightness' | 'contrast' | 'saturation' | 'intensity' | 'vignette' | 'density' | 'blur' | 'opacity', title: string) => {
         const list = STEPS[id] as number[], v = now[id] as number, i = nearest(list, v)
         const go = (j: number) => adjust({ [id]: list[Math.max(0, Math.min(list.length - 1, j))] } as Partial<Spec>)
         return row(title, (
           <Box flexDirection="row" alignItems="center">
-            <Button key={'dec-' + id} label="−" onPress={() => go(i - 1)} />
-            {list.map((x, j) => <Button key={'adj-' + id + '-' + j} label={j <= i ? '█' : '░'} variant={j <= i ? 'primary' : 'secondary'} onPress={() => go(j)} />)}
-            <Button key={'inc-' + id} label="+" onPress={() => go(i + 1)} />
+            <Box marginRight={1}><Button key={'dec-' + id} label="−" onPress={() => go(i - 1)} /></Box>
+            <Box flexDirection="row">{list.map((x, j) => <Button key={'adj-' + id + '-' + j} label={j <= i ? '█' : '░'} variant={j <= i ? 'primary' : 'secondary'} onPress={() => go(j)} />)}</Box>
+            <Box marginLeft={1}><Button key={'inc-' + id} label="+" onPress={() => go(i + 1)} /></Box>
           </Box>
         ), fmt(id, v))
       }
@@ -913,12 +925,10 @@ export const register: Register = on => {
         </Box>
       )
       const style = group('Style', [
-        row('Mode', (
-          <Box flexDirection="row">
-            <Button key="mode-dark" label="Dark" variant={now.mode === 'dark' ? 'primary' : 'secondary'} onPress={() => adjust({ mode: 'dark' })} />
-            <Button key="mode-light" label="Light" variant={now.mode === 'light' ? 'primary' : 'secondary'} onPress={() => adjust({ mode: 'light' })} />
-          </Box>
-        )),
+        row('Mode', <Box flexDirection="row">{space([
+          <Button key="mode-dark" label="Dark" variant={now.mode === 'dark' ? 'primary' : 'secondary'} onPress={() => adjust({ mode: 'dark' })} />,
+          <Button key="mode-light" label="Light" variant={now.mode === 'light' ? 'primary' : 'secondary'} onPress={() => adjust({ mode: 'light' })} />,
+        ])}</Box>),
         row('Pattern', <Select key="pattern" value={now.pattern} options={PATTERNS.map(p => ({ value: p, label: p }))} onSelect={(v: string) => adjust({ pattern: v as Spec['pattern'] })} />),
         bar('density', 'Pattern amount'), bar('intensity', 'Pattern strength'),
       ])
@@ -934,10 +944,10 @@ export const register: Register = on => {
           <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom={1}>
             <Button key="back" label="← All themes" onPress={() => update($, viewAtom, () => 'gallery')} />
             <Text bold>Editing: {curName}</Text>
-            <Box flexDirection="row">
-              {PRESETS[curName] ? <Button key="reset-preset" label="Reset" onPress={() => commit($, { ...DEFAULTS, ...PRESETS[curName] } as Spec, curName)} /> : null}
-              <Button key="theme-off" label="Remove" onPress={() => removeTheme($)} />
-            </Box>
+            <Box flexDirection="row">{space([
+              PRESETS[curName] ? <Button key="reset-preset" label="Reset" onPress={() => commit($, { ...DEFAULTS, ...PRESETS[curName] } as Spec, curName)} /> : <Text> </Text>,
+              <Button key="theme-off" label="Remove" onPress={() => removeTheme($)} />,
+            ])}</Box>
           </Box>
           {warn}
           <Box flexDirection="row" alignItems="center" marginBottom={1}>
@@ -949,59 +959,66 @@ export const register: Register = on => {
           </Box>
           {two ? (
             <Box flexDirection="row" alignItems="flex-start">
-              <Box flexDirection="column" marginRight={1}>{style}{colors}</Box>
+              <Box flexDirection="column" marginRight={2}>{style}{colors}</Box>
               <Box flexDirection="column">{light}{glass}{keep}</Box>
             </Box>
           ) : <Box flexDirection="column">{style}{colors}{light}{glass}{keep}</Box>}
+          {footer}
         </Box>
       )
     }
 
-    // ------------------------------------------------------------------------------------------------ gallery
+    // ------------------------------------------------------------------------------------------------ gallery: ONE paged list of large cards
     const shown = names.filter(n => filter === 'all' || (PRESETS[n] as Partial<Spec>).mode === filter)
-    // every thumbnail is the same size with its name drawn on it, and every button reads "Apply" (or "In use"), so the grid is perfectly even
-    const card = (key: string, spec: Spec, label: string, active: boolean, onApply: () => void, extra?: any) => (
-      <Box key={'card-' + key} flexDirection="column" marginRight={1} marginBottom={1}>
-        <Svg source={thumbSvg(spec, label)} alt={'Theme ' + label + ': ' + spec.mode + ', ' + spec.pattern} width={thumb} />
-        <Box flexDirection="row" alignItems="center">
-          <Button key={'apply-' + key} label={active ? 'In use' : 'Apply'} variant={active ? 'primary' : 'secondary'} onPress={onApply} />
-          {extra}
-        </Box>
+    type Item = { key: string; spec: Spec; label: string; mineIdx: number }
+    const items: Item[] = [
+      ...mine.map((m, i) => ({ key: 'mine-' + i, spec: { ...DEFAULTS, ...m.spec } as Spec, label: '★ ' + m.name, mineIdx: i })).filter(it => filter === 'all' || it.spec.mode === filter),
+      ...shown.map(n => ({ key: n, spec: { ...DEFAULTS, ...PRESETS[n] } as Spec, label: n, mineIdx: -1 })),
+    ]
+    const perRow = avail >= 700 ? 3 : 2, perPage = perRow * 2, gapCols = 2
+    const pages = Math.max(1, Math.ceil(items.length / perPage)), page = Math.min(page0, pages - 1)
+    const thumb = Math.floor((avail - gapCols * 9 * (perRow - 1)) / perRow) - 2
+    const slice = items.slice(page * perPage, page * perPage + perPage)
+    const activeName = (it: Item) => has && (it.mineIdx >= 0 ? curName === (mine[it.mineIdx] as Mine).name : curName === it.key)
+    const card = (it: Item) => (
+      <Box key={'card-' + it.key} flexDirection="column" marginRight={gapCols} marginBottom={1}>
+        <Svg source={thumbSvg(it.spec, it.label)} alt={'Theme ' + it.label + ': ' + it.spec.mode + ', ' + it.spec.pattern} width={thumb} />
+        <Box marginTop={0}><Text dimColor>{it.spec.mode} · {it.spec.pattern === 'none' ? 'aurora' : it.spec.pattern}</Text></Box>
+        <Box flexDirection="row" alignItems="center">{space([
+          <Button key={'apply-' + it.key} label={activeName(it) ? 'In use' : 'Apply'} variant={activeName(it) ? 'primary' : 'secondary'} onPress={() => commit($, it.spec, it.mineIdx >= 0 ? (mine[it.mineIdx] as Mine).name : it.key)} />,
+          it.mineIdx >= 0 ? <Button key={'del-mine-' + it.mineIdx} label="✕" onPress={() => deleteMine($, it.mineIdx)} /> : <Text> </Text>,
+        ])}</Box>
       </Box>
     )
-    const rowsOf = (cards: any[], tag: string) => chunk(cards, per).map((r, i) => <Box key={tag + '-' + i} flexDirection="row">{r}</Box>)
+    const chunk = <T,>(a: T[], n: number): T[][] => { const o: T[][] = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o }
+    const goPage = (p: number) => update($, pageAtom, () => Math.max(0, Math.min(pages - 1, p)))
     return (
       <Box flexDirection="column">
-        <Box flexDirection="row" justifyContent="space-between" alignItems="flex-start" marginBottom={1}>
+        <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom={1}>
           <Box flexDirection="column">
             <Text bold>Themes</Text>
-            <Text dimColor>{has ? 'Showing now: ' + curName + ' (' + now.mode + ')' : "No theme set: the app's own look"}</Text>
+            <Text dimColor>{has ? 'Showing now: ' + curName + ' · ' + now.mode : "No theme set: the app's own look"}</Text>
           </Box>
-          {has ? <Button key="theme-off" label="Remove theme" onPress={() => removeTheme($)} /> : null}
+          {has ? <Box flexDirection="row">{space([
+            <Button key="edit-current" label="✎ Edit this theme" variant="primary" onPress={() => update($, viewAtom, () => 'edit')} />,
+            <Button key="theme-off" label="Remove theme" onPress={() => removeTheme($)} />,
+          ])}</Box> : null}
         </Box>
         {warn}
-        <Box flexDirection="row" alignItems="center" borderStyle="round" padding={1} marginBottom={1}>
-          <Svg source={has ? thumbSvg(now) : PLUS_TILE} alt={has ? 'Your current theme: ' + curName : 'No theme yet'} width={heroW} />
-          <Box flexDirection="column" marginLeft={2}>
-            <Text bold>{has ? curName : 'Pick a theme'}</Text>
-            <Box marginBottom={1}><Text dimColor>{has ? now.mode + ' · ' + now.pattern : 'Choose one below, or make your own'}</Text></Box>
-            <Box flexDirection="row">
-              {has ? <Button key="edit-current" label="✎ Edit this theme" variant="primary" onPress={() => update($, viewAtom, () => 'edit')} /> : null}
-              <Button key="new-custom" label="+ Create your own" variant={has ? 'secondary' : 'primary'} onPress={() => startCustom($, now, has)} />
-              <Button key="surprise" label="🎲 Surprise me" onPress={() => surprise($, curName)} />
-            </Box>
-          </Box>
-        </Box>
-        {mine.length ? <Box marginBottom={1}><Text bold>My themes</Text></Box> : null}
-        {mine.length ? rowsOf(mine.map((m, i) => card('mine-' + i, { ...DEFAULTS, ...m.spec } as Spec, m.name, has && curName === m.name, () => commit($, { ...DEFAULTS, ...m.spec } as Spec, m.name), <Button key={'del-mine-' + i} label="✕" onPress={() => deleteMine($, i)} />)), 'mine') : null}
         <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom={1}>
-          <Text bold>Ready-made themes</Text>
-          <Box flexDirection="row">
-            {['all', 'dark', 'light'].map(f => <Button key={'filter-' + f} label={f === 'all' ? 'All' : f === 'dark' ? 'Dark' : 'Light'} variant={filter === f ? 'primary' : 'secondary'} onPress={() => update($, filterAtom, () => f)} />)}
-          </Box>
+          <Box flexDirection="row">{space(['all', 'dark', 'light'].map(f => <Button key={'filter-' + f} label={f === 'all' ? 'All' : f === 'dark' ? 'Dark' : 'Light'} variant={filter === f ? 'primary' : 'secondary'} onPress={() => { update($, filterAtom, () => f); update($, pageAtom, () => 0) }} />))}</Box>
+          <Box flexDirection="row">{space([
+            <Button key="new-custom" label="+ Create your own" onPress={() => startCustom($, now, has)} />,
+            <Button key="surprise" label="🎲 Surprise me" onPress={() => surprise($, curName)} />,
+          ])}</Box>
         </Box>
-        {rowsOf(shown.map(n => card(n, { ...DEFAULTS, ...PRESETS[n] } as Spec, n, has && curName === n, () => commit($, { ...DEFAULTS, ...PRESETS[n] } as Spec, n))), 'rm')}
-        <Text dimColor>Your theme applies to every session and stays when Claude is closed and opened again.</Text>
+        {chunk(slice, perRow).map((r, i) => <Box key={'row-' + i} flexDirection="row">{r.map(card)}</Box>)}
+        <Box flexDirection="row" justifyContent="center" alignItems="center" marginTop={1}>{space([
+          <Button key="page-prev" label="‹ Previous" onPress={() => goPage(page - 1)} />,
+          <Text bold>{page + 1} / {pages}</Text>,
+          <Button key="page-next" label="Next ›" onPress={() => goPage(page + 1)} />,
+        ])}</Box>
+        {footer}
       </Box>
     )
   })
