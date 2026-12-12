@@ -605,7 +605,8 @@ test('the editor shows the colors of the theme that is applied, not a built-in d
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
   await ui.press({ key: 'edit-current' })
   expect(JSON.stringify(await ui.find({ key: 'in-bg' } as any))).toContain('#1a1408')
-  expect(JSON.stringify(await ui.find({ key: 'in-accent' } as any))).toContain('#fbbf24')
+  expect(JSON.stringify(await ui.find({ key: 'color-accent' } as any))).toContain('#fbbf24')   // Amber is a named color: shown in the list, no code field
+  expect(await has(ui, 'in-accent')).toBe(false)
   expect(JSON.stringify(await ui.find({ key: 'in-bg' } as any))).not.toContain('#101820')
   await ui.unmount()
 })
@@ -729,7 +730,7 @@ test('the editor has a Live effect group: one click changes the motion, Still tu
   for (const m of ['still', 'drift', 'zoom', 'sway']) expect(await has(ui, 'motion-' + m)).toBe(true)
   await ui.press({ key: 'motion-zoom' }); expect((store.get('spec') as any).motion).toBe('zoom')
   await ui.press({ key: 'motion-still' }); expect((store.get('spec') as any).motion).toBe('still')
-  expect(await texts(ui, /very slow, subtle movement/)).toBe(true)
+  expect(await texts(ui, /gentle movement of the background/)).toBe(true)
   await ui.unmount()
 })
 
@@ -821,4 +822,92 @@ test('a picture and the motion never change the drawn scene, so a motion click d
   expect((store.get('scene') as any).key).toBe(key)
   expect((store.get('spec') as any).motion).toBe('zoom')
   expect(calls.set.length).toBeGreaterThanOrEqual(setsBefore)
+})
+
+
+// ---- v0.2.1: named colors, speed, picture fit, responsive editor ---------------------------------------------------------------------------------
+
+test('colors are chosen by name; the code field appears only for a custom color', async ($, on) => {
+  const { store } = fakeEngine(on); fakeUi(on)
+  await $.command.run({ command: 'backdrop', args: 'forest' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await ui.press({ key: 'edit-current' })
+  for (const k of ['color-bg', 'color-accent', 'color-accent2']) expect(await has(ui, k)).toBe(true)
+  await ui.select({ key: 'color-bg', value: '#fafafa' } as any)
+  expect((store.get('spec') as any).bg).toBe('#fafafa')
+  await ui.select({ key: 'color-accent', value: '#3b82f6' } as any)
+  expect((store.get('spec') as any).accent).toBe('#3b82f6')
+  expect(await has(ui, 'in-accent')).toBe(false)
+  await ui.select({ key: 'color-accent', value: 'custom' } as any)       // "Type a color code..."
+  expect(await has(ui, 'in-accent')).toBe(true)
+  await ui.input({ key: 'in-accent', text: '#123456', kind: 'submit' } as any)
+  expect((store.get('spec') as any).accent).toBe('#123456')
+  expect(await has(ui, 'in-accent')).toBe(true)                          // a color that is not on the list keeps its field
+  await ui.select({ key: 'color-accent', value: '#4ade80' } as any)
+  expect(await has(ui, 'in-accent')).toBe(false)
+  await ui.unmount()
+})
+
+test('motion speed (Slow, Calm, Lively) shows with a movement and is saved; command options are validated', async ($, on) => {
+  const { store } = fakeEngine(on); fakeUi(on)
+  await $.command.run({ command: 'backdrop', args: 'aurora' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await ui.press({ key: 'edit-current' })
+  for (const k of ['speed-slow', 'speed-calm', 'speed-lively']) expect(await has(ui, k)).toBe(true)
+  await ui.press({ key: 'speed-lively' }); expect((store.get('spec') as any).motionSpeed).toBe('lively')
+  await ui.press({ key: 'motion-still' }); expect(await has(ui, 'speed-lively')).toBe(false)   // nothing to speed up when it is Still
+  await ui.unmount()
+  const bad: any = await $.command.run({ command: 'backdrop', args: 'custom speed=warp' }); expect(JSON.stringify(bad)).toMatch(/Not applied/)
+  const bad2: any = await $.command.run({ command: 'backdrop', args: 'custom fit=zoomed' }); expect(JSON.stringify(bad2)).toMatch(/Not applied/)
+  await $.command.run({ command: 'backdrop', args: 'custom speed=slow fit=tile' })
+  expect((store.get('spec') as any).motionSpeed).toBe('slow'); expect((store.get('spec') as any).fit).toBe('tile')
+})
+
+test('picture fit modes show once a picture is chosen, and the choice is saved', async ($, on) => {
+  const { store } = fakeEngine(on); fakeUi(on)
+  on('fs.list', () => ({ value: [{ name: 'a.png', kind: 'file', size: 1000, mtimeMs: 2, isLink: false }] }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 1000, mtimeMs: 1, isLink: false } }))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await ui.press({ key: 'new-custom' })
+  expect(await has(ui, 'fit-select')).toBe(false)           // no picture, no fit choice
+  await ui.press({ key: 'pick-open' }); await ui.press({ key: 'pick-0' })
+  expect(await has(ui, 'fit-select')).toBe(true)
+  for (const f of ['fit', 'stretch', 'tile', 'center', 'fill']) { await ui.select({ key: 'fit-select', value: f } as any); expect((store.get('spec') as any).fit).toBe(f) }
+  expect(await texts(ui, /Covers the whole window/)).toBe(true)
+  await ui.unmount()
+})
+
+test('the editor adapts to the panel: ticks follow the width, a narrow panel stacks its header and still has - and +', async ($, on) => {
+  const { store } = fakeEngine(on); fakeUi(on)
+  const enter = async (u: any) => { if (await has(u, 'edit-current')) await u.press({ key: 'edit-current' }) }   // the pane keeps its view between mounts
+  await $.command.run({ command: 'backdrop', args: 'aurora' })
+  const wide = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 60 }, surface: 'desktop' } as any)
+  await enter(wide)
+  expect(await has(wide, 'adj-brightness-9')).toBe(true); expect(await has(wide, 'adj-brightness-4')).toBe(true)   // all ticks fit
+  await wide.unmount()
+  const mid = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 90 }, surface: 'desktop' } as any)
+  await enter(mid)
+  expect(await has(mid, 'adj-brightness-0')).toBe(true); expect(await has(mid, 'adj-brightness-9')).toBe(true)     // first and last are always there
+  expect(await has(mid, 'adj-brightness-1')).toBe(false)                                                          // two columns: fewer ticks
+  await mid.unmount()
+  const tiny = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 34 }, surface: 'desktop' } as any)
+  await enter(tiny)
+  expect(await has(tiny, 'adj-brightness-0')).toBe(false)                                                         // no ticks at all
+  expect(await has(tiny, 'dec-brightness')).toBe(true); expect(await has(tiny, 'inc-brightness')).toBe(true)      // but - and + work
+  await tiny.press({ key: 'inc-brightness' }); expect((store.get('spec') as any).brightness).toBeGreaterThan(1)
+  expect(await has(tiny, 'back')).toBe(true); expect(await texts(tiny, /^Editing: aurora$/)).toBe(true)
+  const flat = JSON.stringify(await tiny.find({ type: 'Box' } as any))
+  expect(flat).not.toMatch(/"width":(2[6-9]\d|[3-9]\d\d)/)    // nothing wider than the panel is drawn
+  await tiny.unmount()
+})
+
+test('a theme saved by an older version gets its pattern\'s default movement once, and keeps a choice made later', async ($, on) => {
+  const { store } = fakeEngine(on)
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  store.set('spec', { mode: 'dark', bg: '#0f1117', accent: '#7aa2f7', accent2: '#bb9af7', pattern: 'stars', text: '', blur: 14, opacity: 0.55, seed: 7, name: 'midnight' })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect((store.get('spec') as any).motion).toBe('zoom'); expect((store.get('spec') as any).motionSpeed).toBe('calm')
+  store.set('spec', { ...(store.get('spec') as any), motion: 'still' })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect((store.get('spec') as any).motion).toBe('still')   // the person's own choice is never overwritten
 })

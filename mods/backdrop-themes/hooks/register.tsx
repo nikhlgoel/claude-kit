@@ -26,6 +26,8 @@ type Spec = {
   motion: 'still' | 'drift' | 'zoom' | 'sway'   // a very slow movement of the background; only the whole-window layer draws it
   image: string        // full path of a picture on this PC used as the background ('' = none); only the whole-window layer draws it
   native: boolean      // Claude's own look (no backdrop), in the chosen mode
+  motionSpeed: 'slow' | 'calm' | 'lively'
+  fit: 'fill' | 'fit' | 'stretch' | 'tile' | 'center'   // how a picture of your own sits in the window, like the Windows wallpaper modes
 }
 type Saved = Spec & { name?: string }
 
@@ -54,12 +56,31 @@ const PRESETS: Record<string, Partial<Spec>> = {
   blueprint:{ mode: 'dark',  bg: '#0a2540', accent: '#7dd3fc', accent2: '#fbbf24', pattern: 'grid' },
   tumble:   { mode: 'light', bg: '#f2efe8', accent: '#7c3aed', accent2: '#f59e0b', pattern: 'hex' },
 }
-const DEFAULTS: Spec = { mode: 'dark', bg: '#1b1b1d', accent: '#d97757', accent2: '#8b8b92', pattern: 'none', text: '', blur: 14, opacity: 0.55, seed: 7, brightness: 1, contrast: 1, saturation: 1, intensity: 1.35, vignette: 0, density: 1, motion: 'drift', image: '', native: false }
-const LIVE_ONLY: (keyof Spec)[] = ['motion', 'image', 'native']   // not part of the drawn scene, so they never change its fingerprint
+const DEFAULTS: Spec = { mode: 'dark', bg: '#1b1b1d', accent: '#d97757', accent2: '#8b8b92', pattern: 'none', text: '', blur: 14, opacity: 0.55, seed: 7, brightness: 1, contrast: 1, saturation: 1, intensity: 1.35, vignette: 0, density: 1, motion: 'drift', image: '', native: false, motionSpeed: 'calm', fit: 'fill' }
+const LIVE_ONLY: (keyof Spec)[] = ['motion', 'image', 'native', 'motionSpeed', 'fit']   // not part of the drawn scene, so they never change its fingerprint
 const PATTERNS = ['none', 'dots', 'grid', 'lines', 'stars', 'scribbles', 'waves', 'flowers', 'leaves', 'engraving', 'topo', 'hex', 'constellation', 'bubbles', 'mandala']
 const HEX = /^#[0-9a-fA-F]{6}$/
 const MOTIONS = ['still', 'drift', 'zoom', 'sway'] as const
 const MOTION_LABEL: Record<string, string> = { still: 'Still', drift: 'Drift', zoom: 'Zoom', sway: 'Sway' }
+const SPEEDS = ['slow', 'calm', 'lively'] as const
+const SPEED_LABEL: Record<string, string> = { slow: 'Slow', calm: 'Calm', lively: 'Lively' }
+const FITS = ['fill', 'fit', 'stretch', 'tile', 'center'] as const
+const FIT_LABEL: Record<string, string> = { fill: 'Fill (cover the window)', fit: 'Fit (show the whole picture)', stretch: 'Stretch', tile: 'Tile', center: 'Center (original size)' }
+const FIT_HINT: Record<string, string> = { fill: 'Covers the whole window; the edges of the picture may be cropped.', fit: 'The whole picture is visible; the theme color fills the rest.', stretch: 'Fills the window exactly, even if the picture is squeezed.', tile: 'Repeats the picture at its own size.', center: 'The picture at its own size in the middle.' }
+type Named = { name: string; hex: string }
+const BG_COLORS: Named[] = [
+  { name: 'Black', hex: '#0a0a0a' }, { name: 'Charcoal', hex: '#1b1b1d' }, { name: 'Slate', hex: '#1e2733' }, { name: 'Midnight', hex: '#0f1117' }, { name: 'Navy', hex: '#0a2540' },
+  { name: 'Deep ocean', hex: '#06222e' }, { name: 'Forest', hex: '#0f2418' }, { name: 'Plum', hex: '#24102e' }, { name: 'Wine', hex: '#2e0f1a' }, { name: 'Espresso', hex: '#241a14' },
+  { name: 'Snow', hex: '#fafafa' }, { name: 'Paper', hex: '#f2efe8' }, { name: 'Cream', hex: '#f3ecdc' }, { name: 'Sand', hex: '#f2e6d0' }, { name: 'Blush', hex: '#fbeaf0' },
+  { name: 'Mint', hex: '#e8f6ee' }, { name: 'Sky', hex: '#e6f1fb' }, { name: 'Lavender', hex: '#eeeaf9' },
+]
+const ACCENT_COLORS: Named[] = [
+  { name: 'Claude orange', hex: '#d97757' }, { name: 'Coral', hex: '#ff6b6b' }, { name: 'Red', hex: '#ef4444' }, { name: 'Rose', hex: '#fb7185' }, { name: 'Pink', hex: '#f472b6' },
+  { name: 'Magenta', hex: '#d946ef' }, { name: 'Purple', hex: '#7c3aed' }, { name: 'Violet', hex: '#a78bfa' }, { name: 'Indigo', hex: '#6366f1' }, { name: 'Blue', hex: '#3b82f6' },
+  { name: 'Sky blue', hex: '#7dd3fc' }, { name: 'Cyan', hex: '#67e8f9' }, { name: 'Teal', hex: '#2dd4bf' }, { name: 'Emerald', hex: '#10b981' }, { name: 'Green', hex: '#4ade80' },
+  { name: 'Lime', hex: '#a3e635' }, { name: 'Lemon', hex: '#fde047' }, { name: 'Amber', hex: '#fbbf24' }, { name: 'Tangerine', hex: '#fb923c' }, { name: 'Brown', hex: '#92400e' },
+  { name: 'Silver', hex: '#cbd5e1' }, { name: 'Gray', hex: '#8b8b92' },
+]
 // each ready-made theme starts with the movement that suits its pattern; it can be changed (or set to Still) in the editor
 const PATTERN_MOTION: Record<string, Spec['motion']> = { none: 'drift', waves: 'drift', topo: 'drift', lines: 'drift', bubbles: 'drift', stars: 'zoom', constellation: 'zoom', mandala: 'zoom', flowers: 'sway', leaves: 'sway', scribbles: 'sway', dots: 'still', grid: 'still', hex: 'still', engraving: 'still' }
 const specOf = (n: string): Spec => ({ ...DEFAULTS, motion: PATTERN_MOTION[(PRESETS[n] as Partial<Spec>).pattern ?? 'none'] ?? 'drift', ...PRESETS[n] }) as Spec
@@ -666,6 +687,8 @@ function parse(args: string): { words: string[]; kv: Record<string, string> } {
 function build(base: Partial<Spec>, kv: Record<string, string>): { spec?: Spec; error?: string } {
   const s: Spec = { ...DEFAULTS, ...base }
   for (const k of ['bg', 'accent', 'accent2'] as const) if (kv[k] !== undefined) { if (!HEX.test(kv[k])) return { error: `${k} must be a color like #1a2b3c` }; s[k] = kv[k] }
+  if (kv.speed !== undefined) { if (!(SPEEDS as readonly string[]).includes(kv.speed)) return { error: 'speed must be slow, calm or lively' }; s.motionSpeed = kv.speed as Spec['motionSpeed'] }
+  if (kv.fit !== undefined) { if (!(FITS as readonly string[]).includes(kv.fit)) return { error: 'fit must be fill, fit, stretch, tile or center' }; s.fit = kv.fit as Spec['fit'] }
   if (kv.motion !== undefined) { if (!(MOTIONS as readonly string[]).includes(kv.motion)) return { error: 'motion must be still, drift, zoom or sway' }; s.motion = kv.motion as Spec['motion'] }
   if (kv.mode !== undefined) { if (kv.mode !== 'light' && kv.mode !== 'dark') return { error: 'mode must be light or dark' }; s.mode = kv.mode }
   if (kv.pattern !== undefined || kv.scribbles !== undefined) { const p = kv.pattern ?? 'scribbles'; if (!PATTERNS.includes(p)) return { error: 'pattern must be one of ' + PATTERNS.join(', ') }; s.pattern = p as Spec['pattern'] }
@@ -843,6 +866,10 @@ export const register: Register = on => {
     const started = await next(e)
     try {
       const saved = (await $.store.get('spec')) as Saved | undefined
+      if (saved && saved.bg && !saved.native && (saved as any).motion === undefined) {
+        const pat = (saved as any).pattern ?? 'none'
+        await $.store.set('spec', { ...saved, motion: PATTERN_MOTION[pat] ?? 'drift', motionSpeed: 'calm', fit: 'fill', image: (saved as any).image ?? '' })
+      }
       if (saved && saved.bg && !saved.native) {
         const drawn = await show($, { ...DEFAULTS, ...saved } as Spec)
         await setIfChanged($, 'drawn', drawn)
@@ -926,6 +953,8 @@ export const register: Register = on => {
     const cols = Number((e.props as any).bodyColumns) || 90
     const avail = cols * 9 - 12
     const two = avail >= 640
+    const narrow = avail < 480   // a narrow panel: headers stack, bars get fewer ticks
+    const colW = two ? Math.floor((avail - 18) / 2) : avail
     const space = (kids: any[]) => kids.map((k, i) => <Box key={'sp-' + i} marginRight={i < kids.length - 1 ? 1 : 0}>{k}</Box>)
     const Ln = Link ?? Text
     const footer = (
@@ -998,28 +1027,44 @@ export const register: Register = on => {
           {control}
         </Box>
       )
-      // a bar of ticks: click a tick to jump there, or step with - and +. The ticks sit together as one bar; - and + stand apart from it.
+      // A bar of ticks: click a tick to jump there, or step with - and +. The number of ticks follows the width of the column (always the first and the
+      // last one), and in a very narrow column only - value + remain, so nothing ever runs off the edge.
       const bar = (id: 'brightness' | 'contrast' | 'saturation' | 'intensity' | 'vignette' | 'density' | 'blur' | 'opacity', title: string) => {
         const list = STEPS[id] as number[], v = now[id] as number, i = nearest(list, v)
         const go = (j: number) => adjust({ [id]: list[Math.max(0, Math.min(list.length - 1, j))] } as Partial<Spec>)
+        const fitTicks = Math.floor((colW - 200) / 30)
+        const n = fitTicks >= list.length ? list.length : fitTicks >= 4 ? fitTicks : 0
+        const picks: number[] = n === list.length ? list.map((_, j) => j) : n >= 4 ? Array.from({ length: n }, (_, j) => Math.round(j * (list.length - 1) / (n - 1))) : []
         return row(title, (
           <Box flexDirection="row" alignItems="center">
             <Box marginRight={1}><Button key={'dec-' + id} label="−" onPress={() => go(i - 1)} /></Box>
-            <Box flexDirection="row">{list.map((x, j) => <Button key={'adj-' + id + '-' + j} label={j <= i ? '█' : '░'} variant={j <= i ? 'primary' : 'secondary'} onPress={() => go(j)} />)}</Box>
+            {picks.length ? <Box flexDirection="row">{picks.map(j => <Button key={'adj-' + id + '-' + j} label={j <= i ? '█' : '░'} variant={j <= i ? 'primary' : 'secondary'} onPress={() => go(j)} />)}</Box> : <Text bold>{fmt(id, v)}</Text>}
             <Box marginLeft={1}><Button key={'inc-' + id} label="+" onPress={() => go(i + 1)} /></Box>
           </Box>
         ), fmt(id, v))
       }
       const swatch = (c: string) => <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="1.5" y="1.5" width="21" height="21" rx="6" fill="${HEX.test(c) ? c : '#555555'}" stroke="#ffffff" stroke-opacity="0.35"/></svg>`} alt="color sample" width={24} />
-      const hexRow = (key: 'bg' | 'accent' | 'accent2', inKey: string, title: string) => {
+      // A color is chosen by name; the swatch shows it. "Type a color code" reveals the hex field for anyone who wants an exact color.
+      const colorRow = (key: 'bg' | 'accent' | 'accent2', inKey: string, title: string, list: Named[]) => {
+        const cur = String(now[key]).toLowerCase(), found = list.find(c => c.hex === cur)
+        const showCode = d[key] !== '' || !found
         const shown = d[key] !== '' ? d[key] : now[key]
         return row(title, (
           <Box flexDirection="column">
             <Box flexDirection="row" alignItems="center">
-              {swatch(shown)}
-              <Box marginLeft={1}><Input key={inKey} value={shown} placeholder="#rrggbb" onInput={(v: string) => hexChange($, now, curName, key, v)} onSubmit={(v: string) => hexChange($, now, curName, key, v)} /></Box>
+              {swatch(cur)}
+              <Box marginLeft={1}>
+                <Select key={'color-' + key} value={found ? found.hex : 'custom'}
+                  options={[...list.map(c => ({ value: c.hex, label: c.name })), { value: 'custom', label: found ? 'Type a color code…' : 'Custom (' + cur + ')' }]}
+                  onSelect={(v: string) => { if (v === 'custom') return update($, draftAtom, x => ({ ...x, [key]: String(now[key]) })); return adjust({ [key]: v } as Partial<Spec>) }} />
+              </Box>
             </Box>
-            {d[key] === '' || HEX.test(d[key]) ? null : <Text color="red">Type a color like #1a2b3c: it applies as soon as it is valid.</Text>}
+            {showCode ? (
+              <Box marginTop={1} flexDirection="column">
+                <Input key={inKey} value={shown} placeholder="#rrggbb" onInput={(v: string) => hexChange($, now, curName, key, v)} onSubmit={(v: string) => hexChange($, now, curName, key, v)} />
+                {d[key] === '' || HEX.test(d[key]) ? null : <Text color="red">Type a color like #1a2b3c: it applies as soon as it is valid.</Text>}
+              </Box>
+            ) : null}
           </Box>
         ))
       }
@@ -1038,14 +1083,15 @@ export const register: Register = on => {
         bar('density', 'Pattern amount'), bar('intensity', 'Pattern strength'),
       ])
       const colors = group('Colors', [
-        hexRow('bg', 'in-bg', 'Background'), hexRow('accent', 'in-accent', 'Accent'), hexRow('accent2', 'in-accent2', 'Second accent'),
+        colorRow('bg', 'in-bg', 'Background', BG_COLORS), colorRow('accent', 'in-accent', 'Accent', ACCENT_COLORS), colorRow('accent2', 'in-accent2', 'Second accent', ACCENT_COLORS),
         row('Background word', <Input key="in-text" value={d.text} placeholder="optional, e.g. focus" onInput={(v: string) => adjust({ text: v.slice(0, 40) })} onSubmit={(v: string) => adjust({ text: v.slice(0, 40) })} />),
       ])
       const light = group('Light and contrast', [bar('brightness', 'Brightness'), bar('contrast', 'Contrast'), bar('saturation', 'Color strength'), bar('vignette', 'Edge shading')])
       const glass = group('Glass panels', [bar('blur', 'Glass blur'), bar('opacity', 'Panel opacity')])
       const motionG = group('Live effect', [
         row('Motion', <Box flexDirection="row">{space(MOTIONS.map(m => <Button key={'motion-' + m} label={MOTION_LABEL[m]} variant={now.motion === m ? 'primary' : 'secondary'} onPress={() => adjust({ motion: m })} />))}</Box>),
-        <Text key="motion-hint" dimColor>A very slow, subtle movement of the background. Choose Still for a plain picture.</Text>,
+        ...(now.motion !== 'still' ? [row('Speed', <Box flexDirection="row">{space(SPEEDS.map(m => <Button key={'speed-' + m} label={SPEED_LABEL[m] as string} variant={now.motionSpeed === m ? 'primary' : 'secondary'} onPress={() => adjust({ motionSpeed: m })} />))}</Box>)] : []),
+        <Text key="motion-hint" dimColor>A gentle movement of the background; it pauses when the window is not in front. Choose Still for a plain picture.</Text>,
       ])
       const pic = group('Picture', [
         row('Your picture', <Box flexDirection="row" alignItems="center">{space([
@@ -1053,22 +1099,27 @@ export const register: Register = on => {
           <Button key="pick-open" label={now.image ? 'Change…' : 'Choose a picture…'} onPress={() => openPicker($, now.image)} />,
           ...(now.image ? [<Button key="pick-none" label="Remove" onPress={() => adjust({ image: '' })} />] : []),
         ])}</Box>),
+        ...(now.image ? [
+          row('Picture fit', <Select key="fit-select" value={now.fit} options={FITS.map(f => ({ value: f, label: FIT_LABEL[f] as string }))} onSelect={(v: string) => adjust({ fit: v as Spec['fit'] })} />),
+          <Text key="fit-hint" dimColor>{FIT_HINT[now.fit]}</Text>,
+        ] : []),
       ])
       const keep = group('Keep this theme', [<Input key="save-name" placeholder="Name it, then press Enter" submitLabel="Save" onSubmit={(v: string) => saveMine($, now, v)} />])
       return (
         <Box flexDirection="column">
-          <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom={1}>
+          <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom={narrow ? 0 : 1}>
             <Button key="back" label="← All themes" onPress={() => update($, viewAtom, () => 'gallery')} />
-            <Text bold>Editing: {curName}</Text>
+            {narrow ? null : <Text bold>Editing: {curName}</Text>}
             <Box flexDirection="row">{space([
               PRESETS[curName] ? <Button key="reset-preset" label="Reset" onPress={() => commit($, specOf(curName), curName)} /> : <Text> </Text>,
               <Button key="theme-off" label="Remove" onPress={() => removeTheme($)} />,
             ])}</Box>
           </Box>
+          {narrow ? <Box marginBottom={1}><Text bold>Editing: {curName}</Text></Box> : null}
           {warn}
-          <Box flexDirection="row" alignItems="center" marginBottom={1}>
-            <Svg source={cachedPreview(fit(now))} alt={'Live preview of ' + curName} width={two ? 300 : 220} />
-            <Box flexDirection="column" marginLeft={2}>
+          <Box flexDirection={narrow ? 'column' : 'row'} alignItems={narrow ? 'flex-start' : 'center'} marginBottom={1}>
+            <Svg source={cachedPreview(fit(now))} alt={'Live preview of ' + curName} width={two ? 300 : Math.min(220, Math.max(120, avail - 30))} />
+            <Box flexDirection="column" marginLeft={narrow ? 0 : 2} marginTop={narrow ? 1 : 0}>
               <Text dimColor>Every change below is applied to your whole window at once.</Text>
               <Box marginTop={1}><Button key="reroll" label="Shuffle the pattern" onPress={() => adjust({ seed: Math.floor(Math.random() * 100000) })} /></Box>
             </Box>
@@ -1111,16 +1162,16 @@ export const register: Register = on => {
     const goPage = (p: number) => update($, pageAtom, () => Math.max(0, Math.min(pages - 1, p)))
     return (
       <Box flexDirection="column">
-        <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom={1}>
-          <Svg source={BRAND} alt="Backdrop themes" width={250} />
+        <Box flexDirection={narrow ? 'column' : 'row'} justifyContent="space-between" alignItems={narrow ? 'flex-start' : 'center'} marginBottom={1}>
+          <Svg source={BRAND} alt="Backdrop themes" width={Math.min(250, Math.max(160, avail - 20))} />
           {has ? <Box flexDirection="row">{space([
             ...(now.native ? [] : [<Button key="edit-current" label="✎ Edit" variant="primary" onPress={() => update($, viewAtom, () => 'edit')} />]),
             <Button key="theme-off" label="Remove" onPress={() => removeTheme($)} />,
           ])}</Box> : null}
         </Box>
         <Box marginBottom={1}><Text dimColor>{has ? 'Showing now: ' + (NATIVE[curName] ? NATIVE[curName]!.label : curName + ' · ' + now.mode) : "No theme set: the app's own look"}</Text></Box>
-        <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom={1}>
-          <Box flexDirection="row">{space(['all', 'dark', 'light'].map(f => <Button key={'filter-' + f} label={f === 'all' ? 'All' : f === 'dark' ? 'Dark' : 'Light'} variant={filter === f ? 'primary' : 'secondary'} onPress={() => { update($, filterAtom, () => f); update($, pageAtom, () => 0) }} />))}</Box>
+        <Box flexDirection={narrow ? 'column' : 'row'} justifyContent="space-between" alignItems={narrow ? 'flex-start' : 'center'} marginBottom={1}>
+          <Box flexDirection="row" marginBottom={narrow ? 1 : 0}>{space(['all', 'dark', 'light'].map(f => <Button key={'filter-' + f} label={f === 'all' ? 'All' : f === 'dark' ? 'Dark' : 'Light'} variant={filter === f ? 'primary' : 'secondary'} onPress={() => { update($, filterAtom, () => f); update($, pageAtom, () => 0) }} />))}</Box>
           <Box flexDirection="row">{space([
             <Button key="new-custom" label="+ Create" onPress={() => startCustom($, now, has)} />,
             <Button key="surprise" label="🎲 Surprise" onPress={() => surprise($, curName)} />,
