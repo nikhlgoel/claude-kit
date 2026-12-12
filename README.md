@@ -1,3 +1,91 @@
 # claude-kit
 
-Tools for running several Claude Desktop profiles on one Windows PC.
+Run several Claude Desktop accounts side by side on one Windows PC, each with its own sign-in, its own look and its own updates. It also gives
+Claude Desktop themes that cover the whole window.
+
+It works whether or not Claude is already installed: if it is missing, the installer sets up Anthropic's own signed copy for you.
+
+Nothing here needs administrator rights, reads your tokens, or touches your sessions and sign-ins. The only network use is when you install or
+update: the kit then contacts Anthropic's update and download servers.
+
+## Install
+
+1. Get the kit: download the ZIP from the Releases page (or use **Code > Download ZIP**), or `git clone` this repository. Unzip it anywhere.
+2. Double-click **Install.cmd** and answer the questions. The defaults are safe, and each optional piece is explained when it is asked.
+3. If Claude Desktop is not installed, say yes to the "own build" step. It downloads about 320 MB from Anthropic and checks the signature.
+4. Open a **new** terminal window. Start your profile from the desktop shortcut "Claude - <Name>" and sign in once.
+
+Preview without changing anything: `powershell -ExecutionPolicy Bypass -File Install-ClaudeKit.ps1 -DryRun`
+Install everything recommended without questions: `Install.cmd -Yes`
+Remove it again: `Install.cmd -Uninstall` (your profiles, sign-ins and sessions stay). Files the installer replaces are first saved in `~\.local\bin\kit-backup\`.
+
+Node.js is optional: only `claude-doctor` and `claude-usage` use it.
+
+## What you get
+
+| Command | What it does |
+|---|---|
+| `claude-desktop-profile add <name>` | Creates a profile (its own data folder, so its own sign-in) and a desktop shortcut "Claude - <Name>" with a generated icon. |
+| `claude-desktop-profile list` / `desktop <name>` | Lists profiles / starts one. |
+| `claude-app-unpack <name>` | Runs ONE profile on its own, current Claude Desktop build, unpacked from Anthropic's signed package (verified, no admin, no auto-update restarts). |
+| `claude-update [name\|all] [-Check]` | Brings profiles to the newest version and tells you when a newer build exists. |
+| `claude-doctor` | Checks everything and explains problems. `-Fix` repairs the safe ones. Read-only by default. |
+| `claude-usage` / `claude-usage html` | Token usage per profile: today, 7 days, 30 days, all time. `html` opens a dashboard. |
+| Theme picker | Type `/backdrop` in a Code session (see below). |
+| `claude-app-theme <name>` | Paints your theme over the whole window of a profile that runs its own build. Applied automatically by `claude-app-unpack`. `-Status` shows if it is on, `-Remove` restores the original files exactly. |
+| Optional: sign-in router | When a login page says "open Claude", the link goes to the profile that is waiting. |
+| Optional: keeper | If an update restarts Claude Desktop as a blank window, it closes it and reopens your profiles. |
+| Optional: weekly check | `claude-doctor` every Monday (read-only). The result is written to `%LOCALAPPDATA%\claude-uri-router\doctor-weekly.log`. |
+
+## Themes
+
+Type `/backdrop` in a Code session. A panel opens with:
+
+- a gallery of 22 ready-made themes (aurora, starfield, blueprint, flowers, ferns, banknote engraving, contour map, constellations, tumbling blocks,
+  bubbles, mandala and more), a light/dark filter and "Surprise me";
+- **+ Create your own** and **Edit this theme**: brightness, contrast, color strength, pattern, pattern amount and strength, colors, glass blur and
+  panel opacity, as click-bars (click a tick, or use - and +). Every change is applied to the window instantly;
+- **My themes**, where you keep your own favourites.
+
+Your choice is kept when Claude is closed and opened again, and it applies to every session. You can also type it: `/backdrop <name>`,
+`/backdrop custom bg=#101820 accent=#ff6b6b pattern=scribbles`, `/backdrop adjust brightness=1.2`, `/backdrop off`.
+
+### The whole-window theme, and what it changes
+
+Claude Desktop by itself only themes the chat area. For a profile that runs its own build, `claude-app-theme` adds a small piece of code at the top
+of that build's launcher script. It reads the theme the `backdrop-themes` mod saves and paints it behind the whole window, sidebar and top bar
+included, in every session, and keeps text readable on light and dark themes.
+
+- It only ever changes a profile's own unpacked build (the folder `App-<version>\app`). The shared Claude install and the Windows package are never
+  touched, and other profiles are unaffected.
+- That build's `Claude.exe` is edited so the app accepts the changed file, so Windows no longer shows Anthropic's signature on that one file.
+  `claude-app-unpack <name> -Force` brings back a pristine build at any time.
+- A pristine copy of the original `app.asar` is kept next to it (`app.asar.orig-kit`). If a Claude version is not recognised, nothing is changed and
+  the in-chat theme is used instead.
+- To switch the layer off without removing anything, create an empty file named `disable` in the folder `theme` inside the profile's data folder.
+
+## Keeping Claude Desktop from restarting mid-work (optional, one admin command)
+
+Claude Desktop updates itself and can quit and restart after an idle moment, ending a running session. To turn only that off, run once in an
+**administrator** PowerShell:
+
+```powershell
+New-Item -Path HKLM:\SOFTWARE\Policies\Claude -Force; New-ItemProperty HKLM:\SOFTWARE\Policies\Claude -Name disableAutoUpdates -PropertyType DWord -Value 1 -Force
+```
+
+Undo: `Remove-ItemProperty HKLM:\SOFTWARE\Policies\Claude -Name disableAutoUpdates`.
+
+## Known limits
+
+- Backdrop themes need a Claude Desktop that supports them (newer than 5.1231.2). Text and button colors also need Claude Code 2.1.324 or newer.
+- Profiles on their own build don't register the `claude://` handler; with the sign-in router installed, links still reach them.
+- A Windows sleep can make the first sign-in refresh fail for a minute. If your DNS has a slow first server, set a fast one first
+  (`claude-doctor` tells you the exact command).
+- If something breaks, run `claude-doctor` and read the `[warn]` / `[FAIL]` lines. Each one says what to do.
+
+## About this project
+
+Parts of this were written with the help of AI tools. I tested it as far as I could, but some things may be rough or have slipped through, so
+please open an issue if you find a bug or something that doesn't behave.
+
+Not affiliated with Anthropic. Claude is a trademark of its owner.
