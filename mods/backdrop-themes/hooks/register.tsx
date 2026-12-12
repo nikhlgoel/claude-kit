@@ -596,6 +596,16 @@ const scene = (s: Spec) => wrap(sceneBody(s))
 // the live backdrop is rebuilt only when the spec changes (the app may ask for a redraw on every resize); previews of fixed presets are built once
 let liveKey = '', liveSvg = ''
 const liveScene = (s: Spec) => { const k = fingerprint(s); if (k !== liveKey) { liveSvg = scene(s); liveKey = k } return liveSvg }
+const thumbMemo = new Map<string, string>()
+function thumbSvg(s: Spec, label = ''): string {
+  const k = fingerprint(s) + '|' + label
+  let v = thumbMemo.get(k)
+  if (v === undefined) {
+    const cap = label ? `<defs><linearGradient id="kcp" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.74"/></linearGradient></defs><rect y="${H - 250}" width="${W}" height="250" fill="url(#kcp)"/><text x="52" y="${H - 52}" font-family="Segoe UI, Arial, sans-serif" font-size="150" font-weight="700" fill="#ffffff">${esc(label)}</text>` : ''
+    v = wrap(sceneBody(fit(s), true) + cap); if (thumbMemo.size > 80) thumbMemo.clear(); thumbMemo.set(k, v)
+  }
+  return v
+}
 const previewMemo = new Map<string, string>()
 function cachedPreview(s: Spec): string { const k = fingerprint(s); let v = previewMemo.get(k); if (v === undefined) { v = preview(s); if (previewMemo.size > 60) previewMemo.clear(); previewMemo.set(k, v) } return v }
 
@@ -851,29 +861,31 @@ export const register: Register = on => {
     try { drawn = await $.store.get('drawn') } catch { drawn = undefined }
     const names = Object.keys(PRESETS)
     const adjust = (patch: Partial<Spec>) => tune($, now, has ? curName : 'custom', patch)
-    // The layout never relies on automatic wrapping or percentage widths: themes are laid out in explicit rows of natural-width thumbnails, and the
-    // editor in explicit columns, sized from the width the surface reports. Everything is meant to fit one screen height, so nothing has to scroll.
-    const cols = Number((e.props as any).bodyColumns) || 80
-    const per = cols >= 130 ? 7 : cols >= 80 ? 5 : 3
-    const thumb = cols >= 130 ? 124 : cols >= 80 ? 128 : 112
-    const two = cols >= 80
+    // Layout rule: no automatic wrapping and no percentage widths (the surface does not honor them). Thumbnails sit in explicit rows whose count and size
+    // are worked out from the width the surface reports (about 9 px per column), so the grid fills the panel exactly; the editor uses two explicit columns.
+    const cols = Number((e.props as any).bodyColumns) || 90
+    const avail = cols * 9 - 12, gap = 9
+    const per = avail >= 760 ? 6 : avail >= 600 ? 5 : avail >= 460 ? 4 : 3
+    const thumb = Math.floor((avail - gap * (per - 1)) / per) - 2
+    const heroW = avail >= 700 ? 250 : 190
+    const two = avail >= 640
     const chunk = <T,>(a: T[], n: number): T[][] => { const o: T[][] = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o }
     const warn = drawn === false ? <Text color="yellow">This Claude Desktop cannot draw themes behind the window yet, so nothing will show. Your choice is saved and applies automatically once it can.</Text> : null
 
     // ------------------------------------------------------------------------------------------------ editor: every change is live
     if (view === 'edit' && has) {
       const fmt = (id: string, v: number) => (id === 'blur' ? v + ' px' : id === 'opacity' ? Math.round(v * 100) + ' %' : String(v))
-      const head = (t: string, v?: string) => (
-        <Box key={'h-' + t} flexDirection="row" justifyContent="space-between"><Text bold>{t}</Text>{v ? <Text dimColor>{v}</Text> : null}</Box>
-      )
-      const setting = (t: string, control: any, v?: string) => (
-        <Box key={'s-' + t} flexDirection="column" marginBottom={1}>{head(t, v)}{control}</Box>
+      const row = (t: string, control: any, v?: string) => (
+        <Box key={'s-' + t} flexDirection="column" marginBottom={1}>
+          <Box flexDirection="row" justifyContent="space-between"><Text bold>{t}</Text>{v ? <Text dimColor>{v}</Text> : null}</Box>
+          {control}
+        </Box>
       )
       // a bar of ticks: click a tick to jump there, or step with - and +
       const bar = (id: 'brightness' | 'contrast' | 'saturation' | 'intensity' | 'vignette' | 'density' | 'blur' | 'opacity', title: string) => {
         const list = STEPS[id] as number[], v = now[id] as number, i = nearest(list, v)
         const go = (j: number) => adjust({ [id]: list[Math.max(0, Math.min(list.length - 1, j))] } as Partial<Spec>)
-        return setting(title, (
+        return row(title, (
           <Box flexDirection="row" alignItems="center">
             <Button key={'dec-' + id} label="−" onPress={() => go(i - 1)} />
             {list.map((x, j) => <Button key={'adj-' + id + '-' + j} label={j <= i ? '█' : '░'} variant={j <= i ? 'primary' : 'secondary'} onPress={() => go(j)} />)}
@@ -881,33 +893,45 @@ export const register: Register = on => {
           </Box>
         ), fmt(id, v))
       }
-      const hexRow = (key: 'bg' | 'accent' | 'accent2', inKey: string, title: string) => setting(title, (
-        <Box flexDirection="column">
-          <Input key={inKey} value={d[key] !== '' ? d[key] : now[key]} placeholder="#rrggbb" onInput={(v: string) => hexChange($, now, curName, key, v)} onSubmit={(v: string) => hexChange($, now, curName, key, v)} />
-          {d[key] === '' || HEX.test(d[key]) ? null : <Text color="red">Type a color like #1a2b3c: it applies as soon as it is valid.</Text>}
-        </Box>
-      ))
+      const swatch = (c: string) => <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="1.5" y="1.5" width="21" height="21" rx="6" fill="${HEX.test(c) ? c : '#555555'}" stroke="#ffffff" stroke-opacity="0.35"/></svg>`} alt="color sample" width={24} />
+      const hexRow = (key: 'bg' | 'accent' | 'accent2', inKey: string, title: string) => {
+        const shown = d[key] !== '' ? d[key] : now[key]
+        return row(title, (
+          <Box flexDirection="column">
+            <Box flexDirection="row" alignItems="center">
+              {swatch(shown)}
+              <Box marginLeft={1}><Input key={inKey} value={shown} placeholder="#rrggbb" onInput={(v: string) => hexChange($, now, curName, key, v)} onSubmit={(v: string) => hexChange($, now, curName, key, v)} /></Box>
+            </Box>
+            {d[key] === '' || HEX.test(d[key]) ? null : <Text color="red">Type a color like #1a2b3c: it applies as soon as it is valid.</Text>}
+          </Box>
+        ))
+      }
       const group = (title: string, kids: any[]) => (
         <Box key={'g-' + title} flexDirection="column" borderStyle="round" paddingX={1} paddingTop={1} marginBottom={1}>
-          <Text bold color="cyan">{title}</Text>
+          <Box marginBottom={1}><Text bold color="cyan">{title}</Text></Box>
           {kids}
         </Box>
       )
       const style = group('Style', [
-        setting('Light or dark', <Select key="mode" value={now.mode} options={[{ value: 'dark', label: 'dark' }, { value: 'light', label: 'light' }]} onSelect={(v: string) => adjust({ mode: v === 'light' ? 'light' : 'dark' })} />),
-        setting('Pattern', <Select key="pattern" value={now.pattern} options={PATTERNS.map(p => ({ value: p, label: p }))} onSelect={(v: string) => adjust({ pattern: v as Spec['pattern'] })} />),
+        row('Mode', (
+          <Box flexDirection="row">
+            <Button key="mode-dark" label="Dark" variant={now.mode === 'dark' ? 'primary' : 'secondary'} onPress={() => adjust({ mode: 'dark' })} />
+            <Button key="mode-light" label="Light" variant={now.mode === 'light' ? 'primary' : 'secondary'} onPress={() => adjust({ mode: 'light' })} />
+          </Box>
+        )),
+        row('Pattern', <Select key="pattern" value={now.pattern} options={PATTERNS.map(p => ({ value: p, label: p }))} onSelect={(v: string) => adjust({ pattern: v as Spec['pattern'] })} />),
         bar('density', 'Pattern amount'), bar('intensity', 'Pattern strength'),
       ])
       const colors = group('Colors', [
         hexRow('bg', 'in-bg', 'Background'), hexRow('accent', 'in-accent', 'Accent'), hexRow('accent2', 'in-accent2', 'Second accent'),
-        setting('Background word', <Input key="in-text" value={d.text} placeholder="optional, e.g. focus" onInput={(v: string) => adjust({ text: v.slice(0, 40) })} onSubmit={(v: string) => adjust({ text: v.slice(0, 40) })} />),
+        row('Background word', <Input key="in-text" value={d.text} placeholder="optional, e.g. focus" onInput={(v: string) => adjust({ text: v.slice(0, 40) })} onSubmit={(v: string) => adjust({ text: v.slice(0, 40) })} />),
       ])
       const light = group('Light and contrast', [bar('brightness', 'Brightness'), bar('contrast', 'Contrast'), bar('saturation', 'Color strength'), bar('vignette', 'Edge shading')])
       const glass = group('Glass panels', [bar('blur', 'Glass blur'), bar('opacity', 'Panel opacity')])
       const keep = group('Keep this theme', [<Input key="save-name" placeholder="Name it, then press Enter" submitLabel="Save" onSubmit={(v: string) => saveMine($, now, v)} />])
       return (
         <Box flexDirection="column">
-          <Box flexDirection="row" justifyContent="space-between" marginBottom={1}>
+          <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom={1}>
             <Button key="back" label="← All themes" onPress={() => update($, viewAtom, () => 'gallery')} />
             <Text bold>Editing: {curName}</Text>
             <Box flexDirection="row">
@@ -916,16 +940,16 @@ export const register: Register = on => {
             </Box>
           </Box>
           {warn}
-          <Box flexDirection="row" alignItems="flex-start" marginBottom={1}>
+          <Box flexDirection="row" alignItems="center" marginBottom={1}>
             <Svg source={cachedPreview(fit(now))} alt={'Live preview of ' + curName} width={two ? 300 : 220} />
             <Box flexDirection="column" marginLeft={2}>
               <Text dimColor>Every change below is applied to your whole window at once.</Text>
-              <Button key="reroll" label="Shuffle the pattern" onPress={() => adjust({ seed: Math.floor(Math.random() * 100000) })} />
+              <Box marginTop={1}><Button key="reroll" label="Shuffle the pattern" onPress={() => adjust({ seed: Math.floor(Math.random() * 100000) })} /></Box>
             </Box>
           </Box>
           {two ? (
             <Box flexDirection="row" alignItems="flex-start">
-              <Box flexDirection="column" marginRight={2}>{style}{colors}</Box>
+              <Box flexDirection="column" marginRight={1}>{style}{colors}</Box>
               <Box flexDirection="column">{light}{glass}{keep}</Box>
             </Box>
           ) : <Box flexDirection="column">{style}{colors}{light}{glass}{keep}</Box>}
@@ -933,13 +957,14 @@ export const register: Register = on => {
       )
     }
 
-    // ------------------------------------------------------------------------------------------------ gallery: compact thumbnails, apply buttons at the top
+    // ------------------------------------------------------------------------------------------------ gallery
     const shown = names.filter(n => filter === 'all' || (PRESETS[n] as Partial<Spec>).mode === filter)
+    // every thumbnail is the same size with its name drawn on it, and every button reads "Apply" (or "In use"), so the grid is perfectly even
     const card = (key: string, spec: Spec, label: string, active: boolean, onApply: () => void, extra?: any) => (
       <Box key={'card-' + key} flexDirection="column" marginRight={1} marginBottom={1}>
-        <Svg source={cachedPreview(spec)} alt={'Preview of ' + label + ': ' + spec.mode + ', ' + spec.pattern} width={thumb} />
+        <Svg source={thumbSvg(spec, label)} alt={'Theme ' + label + ': ' + spec.mode + ', ' + spec.pattern} width={thumb} />
         <Box flexDirection="row" alignItems="center">
-          <Button key={'apply-' + key} label={active ? '● ' + label : label} variant={active ? 'primary' : 'secondary'} onPress={onApply} />
+          <Button key={'apply-' + key} label={active ? 'In use' : 'Apply'} variant={active ? 'primary' : 'secondary'} onPress={onApply} />
           {extra}
         </Box>
       </Box>
@@ -947,37 +972,36 @@ export const register: Register = on => {
     const rowsOf = (cards: any[], tag: string) => chunk(cards, per).map((r, i) => <Box key={tag + '-' + i} flexDirection="row">{r}</Box>)
     return (
       <Box flexDirection="column">
-        <Box flexDirection="row" justifyContent="space-between" marginBottom={1}>
+        <Box flexDirection="row" justifyContent="space-between" alignItems="flex-start" marginBottom={1}>
           <Box flexDirection="column">
             <Text bold>Themes</Text>
-            <Text dimColor>{has ? 'Showing now: ' + curName + ' (' + now.mode + '). It applies to every session and stays when Claude is closed and opened again.' : "No theme set: the app's own look."}</Text>
+            <Text dimColor>{has ? 'Showing now: ' + curName + ' (' + now.mode + ')' : "No theme set: the app's own look"}</Text>
           </Box>
           {has ? <Button key="theme-off" label="Remove theme" onPress={() => removeTheme($)} /> : null}
         </Box>
         {warn}
-        <Box flexDirection="row" alignItems="flex-start">
-          <Box key="new-custom-card" flexDirection="column" marginRight={1} marginBottom={1}>
-            <Svg source={PLUS_TILE} alt="Create your own theme" width={thumb} />
-            <Button key="new-custom" label="+ Create your own" variant="primary" onPress={() => startCustom($, now, has)} />
-          </Box>
-          {has ? (
-            <Box key="current-card" flexDirection="column" marginRight={1} marginBottom={1}>
-              <Svg source={cachedPreview(fit(now))} alt={'Your current theme: ' + curName} width={thumb} />
-              <Button key="edit-current" label="✎ Edit this theme" variant="primary" onPress={() => update($, viewAtom, () => 'edit')} />
-            </Box>
-          ) : null}
-          <Box flexDirection="column" marginLeft={1}>
-            <Text bold>Show</Text>
+        <Box flexDirection="row" alignItems="center" borderStyle="round" padding={1} marginBottom={1}>
+          <Svg source={has ? thumbSvg(now) : PLUS_TILE} alt={has ? 'Your current theme: ' + curName : 'No theme yet'} width={heroW} />
+          <Box flexDirection="column" marginLeft={2}>
+            <Text bold>{has ? curName : 'Pick a theme'}</Text>
+            <Box marginBottom={1}><Text dimColor>{has ? now.mode + ' · ' + now.pattern : 'Choose one below, or make your own'}</Text></Box>
             <Box flexDirection="row">
-              {['all', 'dark', 'light'].map(f => <Button key={'filter-' + f} label={filter === f ? '● ' + f : f} variant={filter === f ? 'primary' : 'secondary'} onPress={() => update($, filterAtom, () => f)} />)}
+              {has ? <Button key="edit-current" label="✎ Edit this theme" variant="primary" onPress={() => update($, viewAtom, () => 'edit')} /> : null}
+              <Button key="new-custom" label="+ Create your own" variant={has ? 'secondary' : 'primary'} onPress={() => startCustom($, now, has)} />
+              <Button key="surprise" label="🎲 Surprise me" onPress={() => surprise($, curName)} />
             </Box>
-            <Button key="surprise" label="🎲 Surprise me" onPress={() => surprise($, curName)} />
           </Box>
         </Box>
-        {mine.length ? <Text bold>My themes</Text> : null}
+        {mine.length ? <Box marginBottom={1}><Text bold>My themes</Text></Box> : null}
         {mine.length ? rowsOf(mine.map((m, i) => card('mine-' + i, { ...DEFAULTS, ...m.spec } as Spec, m.name, has && curName === m.name, () => commit($, { ...DEFAULTS, ...m.spec } as Spec, m.name), <Button key={'del-mine-' + i} label="✕" onPress={() => deleteMine($, i)} />)), 'mine') : null}
-        <Text bold>Ready-made themes</Text>
+        <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom={1}>
+          <Text bold>Ready-made themes</Text>
+          <Box flexDirection="row">
+            {['all', 'dark', 'light'].map(f => <Button key={'filter-' + f} label={f === 'all' ? 'All' : f === 'dark' ? 'Dark' : 'Light'} variant={filter === f ? 'primary' : 'secondary'} onPress={() => update($, filterAtom, () => f)} />)}
+          </Box>
+        </Box>
         {rowsOf(shown.map(n => card(n, { ...DEFAULTS, ...PRESETS[n] } as Spec, n, has && curName === n, () => commit($, { ...DEFAULTS, ...PRESETS[n] } as Spec, n))), 'rm')}
+        <Text dimColor>Your theme applies to every session and stays when Claude is closed and opened again.</Text>
       </Box>
     )
   })
