@@ -116,6 +116,7 @@
     }
     // ---- main process -----------------------------------------------------------------------------------------------------------------------
     var wcs = new Set();
+    function where(wc) { try { return new URL(wc.getURL()).pathname.split("/")[1] || "/"; } catch (e) { return "?"; } }   // the area only, never ids or query strings
     function isApp(wc) { try { return !wc.isDestroyed() && /^https:\/\/claude\.ai\//.test(wc.getURL()); } catch (e) { return false; } }
     var baseSig = function (st) { return JSON.stringify({ m: st.mode, bg: st.bg, a: st.accent, a2: st.accent2, bl: st.blur, o: st.opacity, svg: st.svg }); };
     function refresh(wc) {
@@ -144,11 +145,11 @@
           return wc.executeJavaScript("(" + pageCompute.toString() + ")(" + JSON.stringify(st) + ")");
         });
       }).then(function (css) {
-        if (!css) { log("left alone (not the app interface): " + wc.getURL().slice(0, 60)); wc.__kitKey = null; return; }
+        if (!css) { log("left alone (not the app interface): " + where(wc)); wc.__kitKey = null; return; }
         return wc.insertCSS(css).then(function (k) {
           wc.__kitKey = k; wc.__kitBase = bs;
           return prev ? wc.removeInsertedCSS(prev).catch(function () {}) : 0;
-        }).then(function () { log("themed " + wc.getURL().slice(0, 60) + " mode=" + st.mode + " svg=" + !!st.svg); });
+        }).then(function () { log("themed " + where(wc) + " mode=" + st.mode + " svg=" + !!st.svg); });
       }).catch(function (e) { log("refresh error: " + (e && e.message)); });
     }
     var last = "";

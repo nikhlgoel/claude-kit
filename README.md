@@ -5,8 +5,9 @@ Claude Desktop themes that cover the whole window.
 
 It works whether or not Claude is already installed: if it is missing, the installer sets up Anthropic's own signed copy for you.
 
-Nothing here needs administrator rights, reads your tokens, or touches your sessions and sign-ins. The only network use is when you install or
-update: the kit then contacts Anthropic's update and download servers.
+Nothing here needs administrator rights, stores or prints your sign-in tokens, or touches your sessions. The only network use is when you install or
+update: the kit then contacts Anthropic's update and download servers. Nothing is sent anywhere else, and the GitHub mark in the theme panel is
+an ordinary link that opens only when you click it. `claude-usage` reads only the token counts in your local session files and shows them locally.
 
 ## Install
 
@@ -77,6 +78,7 @@ Undo: `Remove-ItemProperty HKLM:\SOFTWARE\Policies\Claude -Name disableAutoUpdat
 
 ## Known limits
 
+- `claude-app-theme` edits a private copy of the Claude Desktop app that belongs to one profile (never the shared install) and keeps the original beside it; `claude-app-theme <name> -Remove` (with that profile closed) restores the original files exactly.
 - Backdrop themes need a Claude Desktop that supports them (newer than 5.1231.2). Text and button colors also need Claude Code 2.1.324 or newer.
 - Profiles on their own build don't register the `claude://` handler; with the sign-in router installed, links still reach them.
 - A Windows sleep can make the first sign-in refresh fail for a minute. If your DNS has a slow first server, set a fast one first
