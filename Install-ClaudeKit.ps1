@@ -3,8 +3,9 @@
 #   Install-ClaudeKit.ps1 -Yes       install everything recommended without asking
 #   Install-ClaudeKit.ps1 -DryRun    show what would happen, change nothing
 #   Install-ClaudeKit.ps1 -Uninstall remove the kit (files, theme mod, router, keeper, weekly task); profiles and data are NOT touched
+#   Install-ClaudeKit.ps1 -RemoveThemes  remove ONLY the theme system (picker, whole-window layer, saved theme); the rest of the kit and Claude stay as they are
 # Nothing here needs administrator rights, reads tokens, or sends data anywhere. Files that already exist and differ are backed up first.
-param([switch]$Yes, [switch]$DryRun, [switch]$Uninstall)
+param([switch]$Yes, [switch]$DryRun, [switch]$Uninstall, [switch]$RemoveThemes)
 $ErrorActionPreference = 'Stop'
 $Kit = $PSScriptRoot
 $UserHome = $env:USERPROFILE
@@ -33,6 +34,16 @@ if ($PSVersionTable.PSVersion.Major -lt 5) { throw 'Windows PowerShell 5.1 or ne
 $bad = @('C:\Windows\System32', 'C:\Windows') | Where-Object { $Kit -like "$_*" }
 if ($bad) { throw 'Run the installer from the unzipped kit folder, not from a system folder.' }
 
+# ---------------------------------------------------------------- themes only
+if ($RemoveThemes) {
+    Step 'Removing the theme system (Claude, profiles and the other kit tools stay)'
+    $rt = Join-Path $Bin 'claude-theme-remove.ps1'; if (-not (Test-Path $rt)) { $rt = Join-Path $Kit 'bin\claude-theme-remove.ps1' }
+    if (-not (Test-Path $rt)) { throw 'claude-theme-remove.ps1 was not found in the kit.' }
+    $ra = @(); if ($Yes) { $ra += '-Yes' }; if ($DryRun) { $ra += '-DryRun' }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $rt @ra
+    return
+}
+
 # ---------------------------------------------------------------- uninstall
 if ($Uninstall) {
     Step 'Uninstalling the kit (profiles, sign-ins and sessions are not touched)'
@@ -55,6 +66,7 @@ if ($Uninstall) {
     foreach ($mod in ($modCopies | Select-Object -Unique)) { if (Test-Path -LiteralPath $mod) { Do-It "remove theme mod copy $mod" { Remove-Item -LiteralPath $mod -Recurse -Force } } }
     if (Test-Path $ManifestFile) { foreach ($n in (Get-Content $ManifestFile -Encoding UTF8)) { $p = Join-Path $Bin $n; if ($n -and (Test-Path $p)) { Do-It "remove $n" { Remove-Item $p -Force } } }; Do-It 'remove manifest' { Remove-Item $ManifestFile -Force } }
     $lt = Join-Path $CP 'launcher.txt'; if (Test-Path $lt) { Do-It 'remove launcher.txt' { Remove-Item $lt -Force } }
+    $off = Join-Path $UserHome '.local\claude-kit\themes-off'; if (Test-Path $off) { Do-It 'remove the themes-off marker' { Remove-Item $off -Force } }
     Say ''; Say 'Uninstalled. Backups of anything the installer replaced are in ~\.local\bin\kit-backup\ (restore by copying back).'
     return
 }
@@ -110,6 +122,7 @@ $installMod = $false
 if (Test-Path $modSrc) {
     Step 'Theme picker mod (backdrop-themes)'
     $installMod = Ask 'Install the theme picker (type /backdrop in a Code session; needs a Claude Desktop that supports backdrops)?' $true
+    if ($installMod) { $off = Join-Path $UserHome '.local\claude-kit\themes-off'; if (Test-Path $off) { Do-It 'allow themes again (clear the themes-off marker)' { Remove-Item $off -Force } } }
     if ($installMod) { Do-It "keep a copy for new profiles at $modStable" { New-Item -ItemType Directory -Force $modStable | Out-Null; Copy-Item (Join-Path $modSrc '*') $modStable -Recurse -Force } }
 }
 # ---------------------------------------------------------------- profiles

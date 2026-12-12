@@ -82,7 +82,8 @@ else {
 $newExe = Join-Path $dst 'app\Claude.exe'
 # whole-window theme layer (see claude-app-theme). Best effort: if this Claude version is not recognised the profile still works, with the in-chat theme only.
 $ThemeTool = Join-Path $PSScriptRoot 'claude-app-theme.ps1'
-if (Test-Path $ThemeTool) { try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ThemeTool -AppDir (Split-Path -Parent $newExe) | ForEach-Object { Say "  $_" } } catch { Say "  theme layer skipped: $($_.Exception.Message)" } }
+$ThemesOff = Join-Path $env:USERPROFILE '.local\claude-kit\themes-off'   # written by claude-theme-remove; the installer clears it when themes are installed again
+if ((Test-Path $ThemeTool) -and -not (Test-Path $ThemesOff)) { try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ThemeTool -AppDir (Split-Path -Parent $newExe) | ForEach-Object { Say "  $_" } } catch { Say "  theme layer skipped: $($_.Exception.Message)" } }
 
 # 3. switch the profile: close ONLY this profile's window(s) (exact folder match), point the registry at the new exe, start it again
 $running = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {

@@ -18,7 +18,7 @@ an ordinary link that opens only when you click it. `claude-usage` reads only th
 
 Preview without changing anything: `powershell -ExecutionPolicy Bypass -File Install-ClaudeKit.ps1 -DryRun`
 Install everything recommended without questions: `Install.cmd -Yes`
-Remove it again: `Install.cmd -Uninstall` (your profiles, sign-ins and sessions stay). Files the installer replaces are first saved in `~\.local\bin\kit-backup\`.
+Remove it again: `Install.cmd -Uninstall` (your profiles, sign-ins and sessions stay). To remove only the themes and keep everything else: `claude-theme-remove` (see below). Files the installer replaces are first saved in `~\.local\bin\kit-backup\`.
 
 Node.js is optional: only `claude-doctor` and `claude-usage` use it.
 
@@ -33,6 +33,7 @@ Node.js is optional: only `claude-doctor` and `claude-usage` use it.
 | `claude-doctor` | Checks everything and explains problems. `-Fix` repairs the safe ones. Read-only by default. |
 | `claude-usage` / `claude-usage html` | Token usage per profile: today, 7 days, 30 days, all time. `html` opens a dashboard. |
 | Theme picker | Type `/backdrop` in a Code session (see below). |
+| `claude-theme-remove` | Takes the theme system out and keeps Claude as Anthropic ships it. `-DryRun` shows what it would do, `-Yes` skips the question. The kit installer can bring themes back. |
 | `claude-app-theme <name>` | Paints your theme over the whole window of a profile that runs its own build. Applied automatically by `claude-app-unpack`. `-Status` shows if it is on, `-Remove` restores the original files exactly. |
 | Optional: sign-in router | When a login page says "open Claude", the link goes to the profile that is waiting. |
 | Optional: keeper | If an update restarts Claude Desktop as a blank window, it closes it and reopens your profiles. |
@@ -44,12 +45,18 @@ Type `/backdrop` in a Code session. A panel opens with:
 
 - a gallery of 22 ready-made themes (aurora, starfield, blueprint, flowers, ferns, banknote engraving, contour map, constellations, tumbling blocks,
   bubbles, mandala and more), a light/dark filter and "Surprise me";
+- **Claude dark** and **Claude light** at the end of the gallery: Claude's own look, so you can go back to the default without removing anything.
 - **+ Create your own** and **Edit this theme**: brightness, contrast, color strength, pattern, pattern amount and strength, colors, glass blur and
   panel opacity, as click-bars (click a tick, or use - and +). Every change is applied to the window instantly;
 - **My themes**, where you keep your own favourites.
 
+- **Live effect**: a very slow, subtle movement of the background (Drift, Zoom or Sway). Every ready-made theme starts with the one that suits it; choose **Still** for a plain picture. It pauses when the window is hidden and costs next to nothing.
+- **Your own picture**: in the editor, **Choose a picture** lists the images of a folder (png, jpg, webp, avif, gif, bmp) and you click one, or you paste a full path. Pictures over 2560 px wide are resized once. Nothing leaves your PC.
+
 Your choice is kept when Claude is closed and opened again, and it applies to every session. You can also type it: `/backdrop <name>`,
 `/backdrop custom bg=#101820 accent=#ff6b6b pattern=scribbles`, `/backdrop adjust brightness=1.2`, `/backdrop off`.
+
+Live effects and your own pictures are drawn by the whole-window theme layer below; the built-in in-chat backdrop shows the still pattern.
 
 ### The whole-window theme, and what it changes
 
@@ -75,6 +82,10 @@ New-Item -Path HKLM:\SOFTWARE\Policies\Claude -Force; New-ItemProperty HKLM:\SOF
 ```
 
 Undo: `Remove-ItemProperty HKLM:\SOFTWARE\Policies\Claude -Name disableAutoUpdates`.
+
+## Removing the themes
+
+`claude-theme-remove` (or `Install.cmd -RemoveThemes`) puts every profile's own Claude Desktop copy back to Anthropic's original files, removes the `/backdrop` picker from every profile, forgets the saved theme and stops `claude-app-unpack` from adding the layer again. Close a profile's Claude window first; if one is still open the command says which and you run it again. Profiles, sign-ins, sessions and the kit's other tools are not touched. To bring themes back, run the kit installer again and accept the theme picker.
 
 ## Known limits
 
