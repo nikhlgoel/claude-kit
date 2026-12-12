@@ -875,10 +875,10 @@ export const register: Register = on => {
     const Ln = Link ?? Text
     const footer = (
       <Box flexDirection="row" justifyContent="space-between" alignItems="center" marginTop={1}>
-        <Text dimColor>Your theme applies to every session and stays when Claude is closed and opened again.</Text>
+        <Text dimColor>Saved automatically.</Text>
         <Box flexDirection="row" alignItems="center">
           <Svg source={GH_ICON} alt="GitHub" width={18} />
-          <Box marginLeft={1}><Ln href={REPO_URL}>{REPO_SLUG}</Ln></Box>
+          <Box marginLeft={1}><Ln href={REPO_URL}>↗</Ln></Box>
         </Box>
       </Box>
     )
