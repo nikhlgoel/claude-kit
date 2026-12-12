@@ -22,16 +22,16 @@
     // A picture chosen in the panel. Only an absolute path to a real image file under 30 MB is read; a big png/jpg is resized once (max 2560 px wide) so the
     // window stays light, and the result is cached until the file changes. Nothing is sent anywhere: it becomes a local CSS background of the window.
     var imgCache = null;
-    function imageData(p) {
+    function imageData(p, keepSize) {
       try {
         if (typeof p !== "string" || !p || !path.isAbsolute(p) || !/[.](png|jpe?g|webp|avif|gif|bmp)$/i.test(p)) return null;
         var stt = fs.statSync(p); if (!stt.isFile() || stt.size > 31457280) return null;
-        var key = p + "|" + stt.mtimeMs + "|" + stt.size; if (imgCache && imgCache.key === key) return imgCache;
+        var key = p + "|" + stt.mtimeMs + "|" + stt.size + "|" + (keepSize ? "k" : "r"); if (imgCache && imgCache.key === key) return imgCache;
         var ext = path.extname(p).slice(1).toLowerCase(), buf = fs.readFileSync(p), url = null;
         if (ext === "png" || ext === "jpg" || ext === "jpeg") {
           try {
             var ni = E.nativeImage.createFromBuffer(buf);
-            if (!ni.isEmpty()) { var sz = ni.getSize(); if (sz.width > 2560 || buf.length > 3145728) { if (sz.width > 2560) ni = ni.resize({ width: 2560, quality: "good" }); url = "data:image/jpeg;base64," + ni.toJPEG(88).toString("base64"); } }
+            if (!ni.isEmpty()) { var sz = ni.getSize(); if (!keepSize && (sz.width > 2560 || buf.length > 3145728)) { if (sz.width > 2560) ni = ni.resize({ width: 2560, quality: "good" }); url = "data:image/jpeg;base64," + ni.toJPEG(88).toString("base64"); } }
           } catch (e) { url = null; }
         }
         if (!url) { if (buf.length > 12582912) return null; var mime = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", avif: "image/avif", gif: "image/gif", bmp: "image/bmp" }[ext]; url = "data:" + mime + ";base64," + buf.toString("base64"); }
@@ -49,7 +49,7 @@
         var ok = function (c, d) { return /^#[0-9a-fA-F]{6}$/.test(c || "") ? c : d; };
         var fx = sc && sc.fx ? sc.fx : {};
         return { mode: sp.mode === "light" ? "light" : "dark", bg: ok(sc && sc.bg, sp.bg), accent: ok(sc && sc.accent, ok(sp.accent, "#888888")), accent2: ok(sc && sc.accent2, ok(sp.accent2, "#666666")),
-          native: sp.native === true, motion: MOTIONS.indexOf(sp.motion) >= 0 && sp.native !== true ? sp.motion : "still", img: sp.native === true ? null : imageData(sp.image), blur: num(sp.blur, 14, 0, 64), opacity: num(sp.opacity, 0.55, 0, 1), svg: sc && typeof sc.svg === "string" && sc.svg.length < 400000 ? sc.svg : null,
+          speed: ["slow", "calm", "lively"].indexOf(sp.motionSpeed) >= 0 ? sp.motionSpeed : "calm", fit: ["fill", "fit", "stretch", "tile", "center"].indexOf(sp.fit) >= 0 ? sp.fit : "fill", native: sp.native === true, motion: MOTIONS.indexOf(sp.motion) >= 0 && sp.native !== true ? sp.motion : "still", img: sp.native === true ? null : imageData(sp.image, sp.fit === "center" || sp.fit === "tile"), blur: num(sp.blur, 14, 0, 64), opacity: num(sp.opacity, 0.55, 0, 1), svg: sc && typeof sc.svg === "string" && sc.svg.length < 400000 ? sc.svg : null,
           fx: sc && sc.fx ? { b: num(fx.brightness, 1, 0.4, 1.8), c: num(fx.contrast, 1, 0.5, 1.8), s: num(fx.saturation, 1, 0, 2) } : null };
       } catch (e) { return null; }
     }
@@ -77,25 +77,34 @@
       W.__kitRestore = function () {
         try { if (W.__kitObs) W.__kitObs.disconnect(); } catch (e) {} W.__kitMode = null;
         var els = document.querySelectorAll("[data-mode]"); for (var i = 0; i < els.length; i++) { var e = els[i]; if (W.__kitOrig && W.__kitOrig.has(e)) e.setAttribute("data-mode", W.__kitOrig.get(e)); }
-        root.style.removeProperty("--kit-filter"); root.style.removeProperty("--kit-tint"); if (W.__kitMotionTimer) { clearInterval(W.__kitMotionTimer); W.__kitMotionTimer = 0; } var kb = document.getElementById("kit-bg"); if (kb) kb.remove();
+        root.style.removeProperty("--kit-filter"); root.style.removeProperty("--kit-tint"); if (W.__kitMotionTimer) { clearInterval(W.__kitMotionTimer); W.__kitMotionTimer = 0; } if (W.__kitAnim) { try { W.__kitAnim.cancel(); } catch (e) {} W.__kitAnim = null; } var kb = document.getElementById("kit-bg"); if (kb) kb.remove();
       };
-      W.__kitMotion = function (m) {
+      W.__kitMotion = function (m, speed) {
         if (W.__kitMotionTimer) { clearInterval(W.__kitMotionTimer); W.__kitMotionTimer = 0; }
+        if (W.__kitAnim) { try { W.__kitAnim.cancel(); } catch (e) {} W.__kitAnim = null; }
         var el = document.getElementById("kit-bg"); if (!el) return;
         var calm = false; try { calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) {}
-        if ((m !== "drift" && m !== "zoom" && m !== "sway") || calm) { el.style.transform = "translateZ(0)"; el.style.inset = "0"; return; }
-        el.style.inset = "-4%";
-        var last = "", TAU = 6.2832;
+        el.style.transform = "translateZ(0)";
+        if ((m !== "drift" && m !== "zoom" && m !== "sway") || calm) { el.style.inset = "0"; return; }
+        // Every picture the window composes costs real CPU, so the movement is a few small steps per second (never a 60 fps animation).
+        var k = speed === "slow" ? 1.8 : speed === "lively" ? 0.55 : 1;   // period factor: calm is about 5 px/s, slow about 3, lively about 9
+        var TAU = 6.2832, last = "";
+        el.style.inset = m === "zoom" ? "0" : m === "drift" ? "-2.4% -3.8%" : "-3% -3.5%";   // only as much extra picture as the movement needs
         var tick = function () {
-          if (document.hidden) return;
+          if (document.hidden || W.__kitBlurred) return;
           var e2 = document.getElementById("kit-bg"); if (!e2) return;
           var t = Date.now() / 1000, v;
-          if (m === "drift") v = "translate3d(" + (1.6 * Math.sin(t * TAU / 160)).toFixed(2) + "%," + (1.0 * Math.sin(t * TAU / 230 + 1)).toFixed(2) + "%,0)";
-          else if (m === "zoom") v = "scale(" + (1.035 + 0.035 * Math.sin(t * TAU / 180)).toFixed(4) + ")";
-          else v = "translate3d(" + (1.2 * Math.sin(t * TAU / 140)).toFixed(2) + "%," + (0.6 * Math.sin(t * TAU / 200 + 2)).toFixed(2) + "%,0) rotate(" + (0.5 * Math.sin(t * TAU / 170)).toFixed(3) + "deg)";
+          if (m === "drift") v = "translate3d(" + (3.2 * Math.sin(t * TAU / (52 * k))).toFixed(2) + "%," + (1.9 * Math.sin(t * TAU / (74 * k) + 1)).toFixed(2) + "%,0)";
+          else if (m === "zoom") v = "scale(" + (1.05 + 0.05 * Math.sin(t * TAU / (48 * k))).toFixed(4) + ")";
+          else v = "translate3d(" + (2.2 * Math.sin(t * TAU / (44 * k))).toFixed(2) + "%," + (0.8 * Math.sin(t * TAU / (63 * k) + 2)).toFixed(2) + "%,0) rotate(" + (1 * Math.sin(t * TAU / (56 * k))).toFixed(3) + "deg)";
           if (v !== last) { last = v; e2.style.transform = v; }
         };
-        tick(); W.__kitMotionTimer = setInterval(tick, 1000);
+        tick(); W.__kitMotionTimer = setInterval(tick, 333);
+        if (!W.__kitMotionBound) {
+          W.__kitMotionBound = true;
+          window.addEventListener("blur", function () { W.__kitBlurred = true; });
+          window.addEventListener("focus", function () { W.__kitBlurred = false; });
+        }
       };
       if (W.__kitMode) {
         fix(false);
@@ -108,7 +117,7 @@
         });
         W.__kitObs.observe(root, { attributes: true, attributeFilter: ["data-mode"], subtree: true, childList: true });
       }
-      if (s.native) { root.style.removeProperty("--kit-filter"); root.style.removeProperty("--kit-tint"); if (W.__kitMotionTimer) { clearInterval(W.__kitMotionTimer); W.__kitMotionTimer = 0; } var kb = document.getElementById("kit-bg"); if (kb) kb.remove(); return "html.cds-root{color-scheme:" + s.mode + " !important}"; }
+      if (s.native) { root.style.removeProperty("--kit-filter"); root.style.removeProperty("--kit-tint"); if (W.__kitMotionTimer) { clearInterval(W.__kitMotionTimer); W.__kitMotionTimer = 0; } if (W.__kitAnim) { try { W.__kitAnim.cancel(); } catch (e) {} W.__kitAnim = null; } var kb = document.getElementById("kit-bg"); if (kb) kb.remove(); return "html.cds-root{color-scheme:" + s.mode + " !important}"; }
       W.__kitHas = function (m) { return !!(W.__kitTok && W.__kitTok[m]); };
       // The app's own token values are captured ONCE per mode (the injector guarantees our CSS is not applied at that moment) and reused for every later
       // refresh, so a refresh never reads colors that are already themed and the window is never briefly unthemed.
@@ -145,13 +154,14 @@
       });
       var layer = s.img ? 'url("' + s.img.url + '")' : s.svg ? 'url("data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(s.svg))) + '")'
         : "radial-gradient(ellipse 60% 55% at 15% 0%, " + s.accent + "8c, transparent 70%), radial-gradient(ellipse 60% 55% at 90% 100%, " + s.accent2 + "80, transparent 70%)";
-      root.style.removeProperty("--kit-filter"); root.style.removeProperty("--kit-tint"); if (W.__kitMotionTimer) { clearInterval(W.__kitMotionTimer); W.__kitMotionTimer = 0; } var kb = document.getElementById("kit-bg"); if (kb) kb.remove();
+      root.style.removeProperty("--kit-filter"); root.style.removeProperty("--kit-tint"); if (W.__kitMotionTimer) { clearInterval(W.__kitMotionTimer); W.__kitMotionTimer = 0; } if (W.__kitAnim) { try { W.__kitAnim.cancel(); } catch (e) {} W.__kitAnim = null; } var kb = document.getElementById("kit-bg"); if (kb) kb.remove();
+      var bgMode = s.img ? ({ fill: "center/cover no-repeat", fit: "center/contain no-repeat", stretch: "0 0/100% 100% no-repeat", tile: "0 0/auto repeat", center: "center/auto no-repeat" }[s.fit] || "center/cover no-repeat") : "center/cover no-repeat";
       if (!document.getElementById("kit-bg")) { var bgEl = document.createElement("div"); bgEl.id = "kit-bg"; root.appendChild(bgEl); }
-      W.__kitMotion(s.motion);
+      W.__kitMotion(s.motion, s.speed);
       return ".cds-root{" + rules.join(";") + "}" +
         "html.cds-root{color-scheme:" + s.mode + " !important;background-color:" + s.bg + " !important;--kit-filter:" + s.filter + ";--kit-tint:" + s.tint + "}" +
         // the picture lives on its own fixed layer (rendered once, never repainted while scrolling), behind everything, with the live look filter
-        "html.cds-root #kit-bg{position:fixed;left:0;top:0;right:0;bottom:0;z-index:-1;pointer-events:none;background:" + layer + " center/cover no-repeat;filter:var(--kit-filter,none);transform:translateZ(0);will-change:transform}" +
+        "html.cds-root #kit-bg{position:fixed;left:0;top:0;right:0;bottom:0;z-index:-1;pointer-events:none;background:" + layer + " " + bgMode + ";filter:var(--kit-filter,none);transform:translateZ(0);will-change:transform}" +
         "html.cds-root body{background-color:transparent !important}" +
         ".dframe-sidebar,.dframe-chrome-bar{-webkit-backdrop-filter:blur(" + s.blur + "px);backdrop-filter:blur(" + s.blur + "px)}";
     }
@@ -159,7 +169,7 @@
     var wcs = new Set();
     function where(wc) { try { return new URL(wc.getURL()).pathname.split("/")[1] || "/"; } catch (e) { return "?"; } }   // the area only, never ids or query strings
     function isApp(wc) { try { return !wc.isDestroyed() && /^https:\/\/claude\.ai\//.test(wc.getURL()); } catch (e) { return false; } }
-    var baseSig = function (st) { return JSON.stringify({ m: st.mode, bg: st.bg, a: st.accent, a2: st.accent2, bl: st.blur, o: st.opacity, svg: st.svg, nat: st.native, img: st.img ? st.img.key : "" }); };
+    var baseSig = function (st) { return JSON.stringify({ m: st.mode, bg: st.bg, a: st.accent, a2: st.accent2, bl: st.blur, o: st.opacity, svg: st.svg, nat: st.native, fit: st.fit, img: st.img ? st.img.key : "" }); };
     function refresh(wc) {
       if (wc.__kitWaiting) return wc.__kitQ;   // one refresh already queued behind the running one: it will read the newest state
       var run = function () { wc.__kitWaiting = false; return doRefresh(wc); };
@@ -176,7 +186,7 @@
       }
       var bs = baseSig(st), filter = filterOf(st.fx);
       if (prev && wc.__kitBase === bs) {   // only the look (brightness / contrast / color strength) changed: one live property, nothing is rebuilt
-        return wc.executeJavaScript("(function(r){r.style.setProperty('--kit-filter'," + JSON.stringify(filter) + ");r.style.setProperty('--kit-tint'," + JSON.stringify(tintOf(st.bg, st.fx)) + ");if(window.__kitMotion)window.__kitMotion(" + JSON.stringify(st.motion) + ");})(document.documentElement)").catch(function () {});
+        return wc.executeJavaScript("(function(r){r.style.setProperty('--kit-filter'," + JSON.stringify(filter) + ");r.style.setProperty('--kit-tint'," + JSON.stringify(tintOf(st.bg, st.fx)) + ");if(window.__kitMotion)window.__kitMotion(" + JSON.stringify(st.motion) + "," + JSON.stringify(st.speed) + ");})(document.documentElement)").catch(function () {});
       }
       st.filter = filter; st.tint = tintOf(st.bg, st.fx);
       return wc.executeJavaScript("!!(window.__kitHas && window.__kitHas(window.__kitGaveUp ? 'native' : " + JSON.stringify(st.mode) + "))").catch(function () { return false; }).then(function (have) {
@@ -190,12 +200,12 @@
         return wc.insertCSS(css).then(function (k) {
           wc.__kitKey = k; wc.__kitBase = bs;
           return prev ? wc.removeInsertedCSS(prev).catch(function () {}) : 0;
-        }).then(function () { log("themed " + where(wc) + " mode=" + st.mode + (st.native ? " claude-default" : " svg=" + !!st.svg + " picture=" + !!st.img + " motion=" + st.motion)); });
+        }).then(function () { log("themed " + where(wc) + " mode=" + st.mode + (st.native ? " claude-default" : " svg=" + !!st.svg + " picture=" + !!st.img + " fit=" + st.fit + " motion=" + st.motion + "/" + st.speed)); });
       }).catch(function (e) { log("refresh error: " + (e && e.message)); });
     }
     var last = "";
     function applyAll() {
-      var st = readState(), sig = st ? baseSig(st) + filterOf(st.fx) + st.motion : "";
+      var st = readState(), sig = st ? baseSig(st) + filterOf(st.fx) + st.motion + st.speed : "";
       if (sig === last) return; last = sig;
       try { NT.themeSource = st ? st.mode : ORIG_SOURCE; } catch (e) {}
       wcs.forEach(function (wc) { refresh(wc); });

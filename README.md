@@ -50,8 +50,10 @@ Type `/backdrop` in a Code session. A panel opens with:
   panel opacity, as click-bars (click a tick, or use - and +). Every change is applied to the window instantly;
 - **My themes**, where you keep your own favourites.
 
-- **Live effect**: a very slow, subtle movement of the background (Drift, Zoom or Sway). Every ready-made theme starts with the one that suits it; choose **Still** for a plain picture. It pauses when the window is hidden and costs next to nothing.
-- **Your own picture**: in the editor, **Choose a picture** lists the images of a folder (png, jpg, webp, avif, gif, bmp) and you click one, or you paste a full path. Pictures over 2560 px wide are resized once. Nothing leaves your PC.
+- **Live effect**: a calm, clearly visible movement of the background (Drift, Zoom or Sway) at three speeds (Slow, Calm, Lively). Every ready-made theme starts with the one that suits it; choose **Still** for a plain picture. It moves in a few small steps per second, pauses when the window is not in front, and uses a few percent of one processor core while it runs (nothing while Still).
+- **Your own picture**: in the editor, **Choose a picture** lists the images of a folder (png, jpg, webp, avif, gif, bmp) and you click one, or you paste a full path. **Picture fit** works like the Windows wallpaper modes: Fill, Fit, Stretch, Tile and Center. Pictures over 2560 px wide are resized once (except Tile and Center, which keep the real size). Nothing leaves your PC.
+- **Colors by name**: background and accent colors are picked from a list (Midnight, Coral, Teal, ...) with a swatch; "Type a color code" is there for anyone who wants an exact color.
+- The editor adapts to the width of the panel: bars get fewer ticks in a narrow panel, down to just - and +.
 
 Your choice is kept when Claude is closed and opened again, and it applies to every session. You can also type it: `/backdrop <name>`,
 `/backdrop custom bg=#101820 accent=#ff6b6b pattern=scribbles`, `/backdrop adjust brightness=1.2`, `/backdrop off`.
