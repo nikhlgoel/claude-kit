@@ -10,6 +10,7 @@
 #                                                                       "archiveDefaultProfile": true   moves a recreated %APPDATA%\Claude out of the way (never deletes).
 param([Parameter(Position = 0)][string]$Target = 'all', [switch]$Check, [switch]$Force, [switch]$DryRun)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'claude-kit-common.ps1')
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $AppBase = Join-Path $env:LOCALAPPDATA 'AnthropicClaude'
@@ -20,7 +21,6 @@ $LogDir = Join-Path $env:LOCALAPPDATA 'claude-uri-router'; New-Item -ItemType Di
 $LogFile = Join-Path $LogDir 'update.log'
 function Say($m) { Write-Host $m; try { Add-Content $LogFile -Encoding UTF8 ("{0:s} {1}" -f (Get-Date), $m) } catch { } }
 function Die($m) { Say "ERROR: $m"; exit 1 }
-function Stop-Tree([int]$ProcId) { $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'; try { & taskkill.exe /PID $ProcId /T /F *> $null } catch { } finally { $ErrorActionPreference = $old } }
 function Read-Json([string]$path) { if (Test-Path $path) { try { return (Get-Content $path -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { } }; return $null }
 $Opt = Read-Json (Join-Path $env:USERPROFILE '.claude-profiles\doctor-config.json')
 $RepointStartMenu = [bool]($Opt -and $Opt.repointStartMenu); $ArchiveDefault = [bool]($Opt -and $Opt.archiveDefaultProfile)
@@ -128,7 +128,7 @@ if (-not $work) { if (-not $DryRun -and $RepointStartMenu) { Repair-Shortcuts };
 Say ("Plan: restart {0} on {1}" -f (($work | ForEach-Object User) -join ', '), $inst.N)
 if ($DryRun) { Say 'DRYRUN: nothing changed.'; exit 0 }
 
-foreach ($p in $work) { foreach ($m in ($mains | Where-Object { $_.Dir -ieq $p.Dir })) { Say "closing $($p.User) (pid $($m.Pid))"; Stop-Tree $m.Pid } }
+foreach ($p in $work) { foreach ($m in ($mains | Where-Object { $_.Dir -ieq $p.Dir })) { Say "closing $($p.User) (pid $($m.Pid))"; $how = Close-ClaudeProfile -DataDir $p.Dir -MainPid ([int]$m.Pid); Say "  closed ($how)" } }
 Start-Sleep -Seconds 3
 foreach ($p in $work) { Say "starting $($p.User)"; Start-Process -FilePath $Cc -ArgumentList @('desktop', $p.Reg) -WindowStyle Hidden; Start-Sleep -Seconds 6 }
 

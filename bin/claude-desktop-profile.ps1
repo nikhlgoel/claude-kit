@@ -98,6 +98,20 @@ switch ($Command.ToLower()) {
         $cfg = if ($e.Value.config_dir) { [string]$e.Value.config_dir } else { Join-Path $env:USERPROFILE ('.claude-profiles\' + $Name) }
         if (Test-Path $cfg) { $env:CLAUDE_CONFIG_DIR = $cfg; $env:CLAUDE_SECURESTORAGE_CONFIG_DIR = $cfg }
         Start-Process -FilePath $exe -ArgumentList @("--user-data-dir=`"$dir`"")
+        # A profile that runs its OWN Claude Desktop build looks for a newer one in the background: at most once every 6 hours, never delaying the start, silent without
+        # network. A newer build is downloaded and checked first; the profile is restarted onto it only once it has been idle. CLAUDE_KIT_NO_AUTOUPDATE=1 turns this off.
+        try {
+            $own = [string]$e.Value.desktop_exe
+            $au = Join-Path $PSScriptRoot 'claude-app-unpack.ps1'
+            if ($own -and (Test-Path $own) -and (Test-Path $au) -and -not $env:CLAUDE_KIT_NO_AUTOUPDATE) {
+                $stamp = Join-Path $env:USERPROFILE ('.claude-profiles\autoupdate-' + $Name + '.stamp')
+                $due = (-not (Test-Path $stamp)) -or (((Get-Date) - (Get-Item $stamp).LastWriteTime).TotalHours -ge 6)
+                if ($due) {
+                    [IO.File]::WriteAllText($stamp, (Get-Date -Format 's'))
+                    Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $au, $Name, '-Auto') -WindowStyle Hidden
+                }
+            }
+        } catch { }
         "started $Name ($exe)"
     }
     default { throw "unknown command '$Command' (list | add <name> | desktop <name>)" }

@@ -224,7 +224,19 @@
       if (sd && watching !== sd) { try { fs.watch(sd, { persistent: false }, schedule); watching = sd; } catch (e) {} }
       if (!watching) setTimeout(watch, 30000);   // the store folder does not exist yet: look again later
     }
-    A.whenReady().then(function () { watch(); applyAll(); }).catch(function () {});
+    // The kit's tools (update, restart) must not force-kill a signed-in app: a kill during a token refresh can lose the new token. They write a file named
+    // "quit" into this folder instead; the app then quits the normal way, saving its sign-in and session state first. A leftover file is removed at start.
+    var quitFile = path.join(ud, "theme", "quit");
+    try { fs.unlinkSync(quitFile); } catch (e) {}
+    function watchQuit() {
+      try {
+        fs.watch(path.join(ud, "theme"), { persistent: false }, function (_ev, name) {
+          if (name !== "quit") return;
+          try { if (fs.existsSync(quitFile)) { fs.unlinkSync(quitFile); log("quit requested by the kit"); A.quit(); } } catch (e) {}
+        });
+      } catch (e) {}
+    }
+    A.whenReady().then(function () { watch(); watchQuit(); applyAll(); }).catch(function () {});
     A.on("before-quit", function () { try { NT.themeSource = ORIG_SOURCE; } catch (e) {} });
   } catch (e) {}
 })();
