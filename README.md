@@ -74,6 +74,15 @@ included, in every session, and keeps text readable on light and dark themes.
   the in-chat theme is used instead.
 - To switch the layer off without removing anything, create an empty file named `disable` in the folder `theme` inside the profile's data folder.
 
+## Token usage on the home screen
+
+Profiles on their own build get a small **Usage** card on the home screen, under the shortcuts and as wide as the prompt box: tokens used **today, in the last 7 days, in the last 30 days and all time**, a bar for each of the last 30 days (hover a bar for the day), and the change against yesterday and the week before. One number counts everything Claude read and wrote, including cached context that was read again.
+
+- **It follows the signed-in account.** The card asks the page which account it is and counts only the sessions of that account in this profile. Sign out, sign in with another account, or switch: the numbers change with it, never carried over.
+- **It fits the window.** When the open card (about 275 px tall) does not fit under the shortcuts, it shows one line with the four totals; the arrow then opens the full card as a floating panel (click outside it or press Esc to close). With room it opens in place. The arrow remembers your choice to keep it collapsed.
+- **Cost:** the counting runs in a separate low-priority process, only for what changed since last time (it shares its cache with `claude-usage`), and only while the home screen is showing. Nothing is sent anywhere; the card reads token counts, dates and model names from your own session files, never message text.
+- **Off switch:** create an empty file named `no-usage-card` in the folder `theme` inside the profile's data folder. Removing the themes (`claude-theme-remove`) removes the card too.
+
 ## Updates for profiles on their own build
 
 Every time you start a profile that runs its own build (from its shortcut or with `claude-desktop-profile desktop <name>`), the kit looks in the background, at most every 6 hours, whether Anthropic has published a newer Claude Desktop. It never slows the start and does nothing without a network. If there is a newer one it:
