@@ -27,7 +27,7 @@
 
   // ---------- styles (every color is derived from the page's own colors, so the card follows whatever theme the window has) ----------
   var CSS = '' +
-    '#kit-usage{--ink:var(--kit-u-ink,#f2f3ee);--surf:var(--kit-u-surf,rgba(20,24,20,.6));--acc:#d97757;box-sizing:border-box;width:100%;margin:12px 0 0;padding:12px 14px 10px;display:grid;gap:10px;font-family:inherit;color:var(--ink);' +
+    '#kit-usage{--ink:var(--kit-u-ink,#f2f3ee);--surf:var(--kit-u-surf,rgba(20,24,20,.6));--acc:#d97757;box-sizing:border-box;width:100%;margin:8px 0 0;padding:12px 14px 10px;display:grid;gap:10px;font-family:inherit;color:var(--ink);' +
     'background:var(--surf);border:1px solid color-mix(in srgb,var(--ink) 18%,transparent);border-radius:var(--kit-u-radius,14px);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);text-align:left;line-height:1.4;font-size:14px}' +
     '#kit-usage *{box-sizing:border-box;font-family:inherit}' +
     '#kit-usage .h{display:flex;align-items:center;gap:10px;min-width:0}' +
@@ -66,7 +66,8 @@
     '#kit-usage .note{display:none;font-size:13px;color:color-mix(in srgb,var(--ink) 70%,transparent);padding:4px 2px 2px}' +
     '#kit-usage.pop{position:fixed;z-index:80;margin:0;overflow:auto;box-shadow:0 14px 44px rgba(0,0,0,.45);background:color-mix(in srgb,var(--kit-u-bg,#101410) 90%,transparent)}' +
     '#kit-usage.cp .tiles,#kit-usage.cp .chart,#kit-usage.cp .f,#kit-usage.cp .note{display:none}' +
-    '#kit-usage.cp .mini{display:flex}#kit-usage.cp{padding-block:10px}' +
+    '#kit-usage.cp{display:flex;align-items:center;gap:10px;padding-block:8px}#kit-usage.cp .h{display:contents}#kit-usage.cp .a,#kit-usage.cp .sp{display:none}' +
+    '#kit-usage.cp .av{order:1}#kit-usage.cp .t{order:2}#kit-usage.cp .mini{display:flex;order:3;flex:1;min-width:0;flex-wrap:nowrap;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;gap:12px}#kit-usage.cp button.c{order:4;flex:none}' +
     '#kit-usage.em .tiles,#kit-usage.em .chart{display:none}#kit-usage.em .note{display:block}' +
     '#kit-usage.ld .v,#kit-usage.ld .d{opacity:.35}' +
     '@media (max-width:520px){#kit-usage .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}#kit-usage .a{display:none}}' +
@@ -178,7 +179,7 @@
     if (state.auto && state.hintAt && Date.now() - state.hintAt < 4200) u.mini.appendChild(el('span', '', 'Make the window taller to see the chart'));
     u.note.textContent = 'No usage on this account yet. Your numbers appear here after the first session.';
     drawChart(u, d);
-    u.f.textContent = !d ? 'Counting your sessions…' : d.partial ? 'Still counting your older sessions… (' + d.pending + ' files left)' : 'Counted from this app’s sessions for this account · updated ' + ago(Date.parse(d.generated) || Date.now());
+    u.f.textContent = !d ? 'Counting your sessions…' : d.partial ? 'Still counting your older sessions… (' + d.pending + ' files left)' : 'This account’s sessions in all ' + (d.profiles > 1 ? d.profiles + ' profiles' : 'profiles') + ' on this PC · updated ' + ago(Date.parse(d.generated) || Date.now());
   }
   function drawChart(u, d) {
     u.chart.textContent = ''; if (!d || d.empty) return;
@@ -216,11 +217,11 @@
   function openPop(host) {
     if (!spacer) { spacer = el('div'); spacer.id = 'kit-usage-sp'; }
     if (root.parentNode !== document.body) {
-      spacer.style.height = (state.compactH || 78) + 'px'; spacer.style.marginTop = '12px';
+      spacer.style.height = (state.compactH || 78) + 'px'; spacer.style.marginTop = '8px';
       if (root.parentNode) root.parentNode.insertBefore(spacer, root);
       document.body.appendChild(root);
     }
-    var br = host.box.getBoundingClientRect(), sr = spacer.getBoundingClientRect(), bottom = Math.max(16, innerHeight - (sr.bottom > 0 ? sr.bottom : innerHeight));
+    var br = host.box.getBoundingClientRect(), sr = spacer.getBoundingClientRect(), bottom = Math.max(32, innerHeight - (sr.bottom > 0 ? sr.bottom : innerHeight));
     root.classList.add('pop'); root.style.width = Math.round(host.width) + 'px'; root.style.left = Math.round(br.left) + 'px'; root.style.bottom = Math.round(bottom) + 'px';
     root.style.maxHeight = (innerHeight - bottom - 16) + 'px'; root.style.maxWidth = '100%'; root.style.marginLeft = ''; root.style.marginRight = ''; theme(host);
   }
@@ -242,7 +243,7 @@
     else { if (root.parentNode !== host.col || host.col.lastElementChild !== root) host.col.appendChild(root); root.style.width = ''; root.style.marginLeft = ''; root.style.marginRight = ''; }
     root.style.maxWidth = '100%'; theme(host); state.hostSig = sig;
     if (!state.collapsed && !state.pop) {   // wanted open: it opens in place only when the whole card fits in the window (the home page does not scroll), otherwise it shows one line
-      var was = state.auto; root.classList.remove('cp'); var rr = root.getBoundingClientRect(), need = rr.bottom + 12 > innerHeight;
+      var was = state.auto; root.classList.remove('cp'); var rr = root.getBoundingClientRect(), need = rr.bottom + 48 > innerHeight;   // keeps about half an inch free under the card
       state.auto = need; if (need !== was) draw(); else root.classList.toggle('cp', need);
       if (need) state.compactH = Math.round(root.getBoundingClientRect().height);   // the gap to leave if the card is lifted out as a floating panel
     }
@@ -262,7 +263,7 @@
     },
     set: function (d) { state.data = d === null ? undefined : d; draw(); mount(); },
     reset: function () { state.data = undefined; state.who = null; state.whoAt = 0; draw(); },
-    debug: function () { var h = findHost(); return { home: isHome(), path: location.pathname, input: !!promptInput(), cands: candidates().slice(0, 6).map(function (e) { var r = e.getBoundingClientRect(); return { tag: e.tagName, role: e.getAttribute('role') || '', ce: e.getAttribute('contenteditable') || '', ph: (e.getAttribute('placeholder') || e.getAttribute('data-placeholder') || e.getAttribute('aria-label') || '').slice(0, 40), w: Math.round(r.width), h: Math.round(r.height) }; }), host: h ? { tag: h.col.tagName, cls: String(h.col.className).slice(0, 60), w: Math.round(h.width), kids: h.col.children.length } : null, fit: { raw: (function () { try { return localStorage.getItem(KEY) } catch (e) { return 'err' } })(), chosen: state.chosen, auto: state.auto, collapsed: state.collapsed, ih: innerHeight, bottom: root ? Math.round(root.getBoundingClientRect().bottom) : null, cls: root ? root.className : '' }, chain: chain(), mounted: !!(root && root.parentNode) }; },
+    debug: function () { var h = findHost(); return { home: isHome(), path: location.pathname, input: !!promptInput(), cands: candidates().slice(0, 6).map(function (e) { var r = e.getBoundingClientRect(); return { tag: e.tagName, role: e.getAttribute('role') || '', ce: e.getAttribute('contenteditable') || '', ph: (e.getAttribute('placeholder') || e.getAttribute('data-placeholder') || e.getAttribute('aria-label') || '').slice(0, 40), w: Math.round(r.width), h: Math.round(r.height) }; }), host: h ? { tag: h.col.tagName, cls: String(h.col.className).slice(0, 60), w: Math.round(h.width), kids: h.col.children.length } : null, acct: String(state.who && state.who.uuid || '').slice(0, 8), fit: { raw: (function () { try { return localStorage.getItem(KEY) } catch (e) { return 'err' } })(), chosen: state.chosen, auto: state.auto, collapsed: state.collapsed, ih: innerHeight, bottom: root ? Math.round(root.getBoundingClientRect().bottom) : null, cls: root ? root.className : '' }, chain: chain(), mounted: !!(root && root.parentNode) }; },
     unmount: function () { clearInterval(state.timer); try { window.removeEventListener('resize', loop); document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', escKey, true); } catch (e) { } if (root && root.parentNode) root.parentNode.removeChild(root); if (spacer && spacer.parentNode) spacer.parentNode.removeChild(spacer); var s = document.getElementById(STYLE_ID); if (s) s.remove(); root = null; }
   };
   state.timer = setInterval(loop, 700); window.addEventListener('resize', loop); document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', escKey, true); loop();

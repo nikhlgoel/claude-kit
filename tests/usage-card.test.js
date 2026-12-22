@@ -66,7 +66,24 @@ let full = run('--account', A);
 check('...and the next run completes it', full.partial === false && full.all === 2230, [full.partial, full.all]);
 
 check('nothing from the transcripts\' message text is ever printed', !/SECRET TEXT/.test(a._out + b._out + full._out), '');
-check('only counts, dates and model names are in the output', Object.keys(full).every(k => /^(ok|account|empty|sessions|files|scanned|reused|pending|partial|ms|today|yesterday|d7|prev7|d30|all|since|last|days|models|generated)$/.test(k) || k.startsWith('_')), Object.keys(full));
+check('only counts, dates and model names are in the output', Object.keys(full).every(k => /^(ok|account|empty|profiles|sessions|files|scanned|reused|pending|partial|ms|today|yesterday|d7|prev7|d30|all|since|last|days|models|generated)$/.test(k) || k.startsWith('_')), Object.keys(full));
+
+// ---- the same account in several profiles: counted once each, never twice
+const HOME = path.join(T, 'home'), DATA2 = path.join(T, 'data2'), CFG2 = path.join(T, 'cfg2');
+w(path.join(HOME, '.claude-profiles', 'registry.json'), JSON.stringify({ profiles: { first: { desktop_dir: DATA, config_dir: CFG }, second: { desktop_dir: DATA2, config_dir: CFG2 } } }));
+w(`${DATA2}/claude-code-sessions/${A}/${ORG}/local_9.json`, JSON.stringify({ sessionId: 'local_9', cliSessionId: 's9-aaaaaaaa' }));
+w(`${CFG2}/projects/q1/s9-aaaaaaaa.jsonl`, jl(msg('m11', 3, 'claude-sonnet-5', 4000, 0, 0, 0)));                      // a session of account A in the second profile: 4000
+w(`${DATA2}/claude-code-sessions/${B}/${ORG}/local_8.json`, JSON.stringify({ sessionId: 'local_8', cliSessionId: 's8-bbbbbbbb' }));
+w(`${CFG2}/projects/q1/s8-bbbbbbbb.jsonl`, jl(msg('m12', 0, 'claude-sonnet-5', 7, 0, 0, 0)));                         // account B in the second profile
+const runAll = (...a) => { const r = cp.spawnSync(process.execPath, [script, '--data-dir', DATA, '--config-dirs', CFG, '--now', '2026-12-22', '--all-profiles', ...a], { encoding: 'utf8', env: Object.assign({}, process.env, { CLAUDE_USAGE_CACHE_DIR: CACHE, USERPROFILE: HOME, HOME }) }); try { return JSON.parse(r.stdout) } catch { return { ok: false, out: r.stdout, err: r.stderr } } };
+const one = run('--account', A), both = runAll('--account', A);
+check('without --all-profiles only the profile it is given is counted', one.all === 2230 || one.all === 1230 + 1000, one.all);
+check('with --all-profiles the same account in the other profile is added (4000)', both.all === one.all + 4000 && both.profiles === 2, [both.all, one.all, both.profiles]);
+check('...the 30-day and 7-day figures include it too (3 days ago)', both.d7 === one.d7 + 4000 && both.d30 === one.d30 + 4000, [both.d7, one.d7]);
+check('the first-use date is the earliest across the profiles', both.since <= one.since, [both.since, one.since]);
+const bothB = runAll('--account', B);
+check('another account stays separate across profiles (1000 + 7)', bothB.all === 1007, bothB.all);
+check('a profile that is listed twice, or shares a folder, is not counted twice', (() => { fs.writeFileSync(path.join(HOME, '.claude-profiles', 'registry.json'), JSON.stringify({ profiles: { first: { desktop_dir: DATA, config_dir: CFG }, again: { desktop_dir: DATA, config_dir: CFG }, second: { desktop_dir: DATA2, config_dir: CFG2 } } })); return runAll('--account', A).all === both.all })(), '');
 
 const none = cp.spawnSync(process.execPath, [script, '--data-dir', path.join(T, 'nothing-here'), '--config-dirs', CFG], { encoding: 'utf8' });
 check('a profile that has no sessions folder at all answers "empty" instead of failing', JSON.parse(none.stdout).empty === true, none.stdout);

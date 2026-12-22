@@ -240,7 +240,7 @@
         // the background without a window and is ended after 90 seconds at the latest.
         var out = "", err = "", code = null, done = false, child;
         if (!E.utilityProcess || !E.utilityProcess.fork) { log("usage card: this Electron has no utilityProcess"); return resolve(null); }
-        try { child = E.utilityProcess.fork(cardProv, ["--data-dir", ud, "--config-dirs", dirs().join(";"), "--account", uuid || ""], { stdio: "pipe", serviceName: "claude-kit-usage" }); } catch (e) { log("usage card: could not start the counter: " + (e && e.message)); return resolve(null); }
+        try { child = E.utilityProcess.fork(cardProv, ["--data-dir", ud, "--config-dirs", dirs().join(";"), "--account", uuid || "", "--all-profiles"], { stdio: "pipe", serviceName: "claude-kit-usage" }); } catch (e) { log("usage card: could not start the counter: " + (e && e.message)); return resolve(null); }
         log("usage card: counter started");
         var killer = setTimeout(function () { if (!done) { log("usage card: counter took over 90 s, ended"); try { child.kill(); } catch (e) {} } }, 90000);
         child.on("spawn", function () { try { os.setPriority(child.pid, 10); } catch (e) {} });

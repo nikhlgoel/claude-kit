@@ -40,13 +40,27 @@ function newestActivity(acc) { let best = 0; for (const org of lsDirs(path.join(
 let account = ACCOUNT;
 if (!account) account = accounts.map(a => [a, newestActivity(a)]).sort((x, y) => y[1] - x[1]).map(x => x[0])[0] || '';
 if (!account) { done({ ok: true, account: '', empty: true, reason: 'no-sessions-folder', days: [], today: 0, yesterday: 0, d7: 0, prev7: 0, d30: 0, all: 0 }); return }
-const ids = new Set();
-for (const org of lsDirs(path.join(sessRoot, account))) {
-  if (!org.isDirectory()) continue;
-  for (const f of sessionFiles(path.join(sessRoot, account, org.name), [])) {
-    const j = readJson(f); if (!j) continue;
-    for (const id of [j.cliSessionId, ...(Array.isArray(j.priorCliSessionIds) ? j.priorCliSessionIds : [])]) if (typeof id === 'string' && /^[0-9a-zA-Z-]{8,}$/.test(id)) ids.add(id);
+// With --all-profiles the same account is counted in every profile registered on this PC (one account can be signed in in several of them): their data folders
+// and config folders are added to the ones given. A folder reached twice (a shared folder, a link) is read once.
+const dataDirs = [], seenData = new Set();
+if (argv.includes('--all-profiles')) {
+  const reg = readJson(path.join(os.homedir(), '.claude-profiles', 'registry.json')), home = os.homedir();
+  for (const [name, e] of Object.entries((reg && reg.profiles) || {})) { if (e && e.desktop_dir) dataDirs.push(String(e.desktop_dir)); CONFIGS.push(e && e.config_dir ? String(e.config_dir) : path.join(home, '.claude-profiles', name)); }
+  CONFIGS.push(path.join(home, '.claude'));
+}
+dataDirs.unshift(DATA);
+const ids = new Set(); let profilesUsed = 0;
+for (const dd of dataDirs) {
+  let real; try { real = fs.realpathSync(dd).toLowerCase() } catch { continue } if (seenData.has(real)) continue; seenData.add(real);
+  const root = path.join(dd, 'claude-code-sessions'); let any = false;
+  for (const org of lsDirs(path.join(root, account))) {
+    if (!org.isDirectory()) continue;
+    for (const f of sessionFiles(path.join(root, account, org.name), [])) {
+      const j = readJson(f); if (!j) continue;
+      for (const id of [j.cliSessionId, ...(Array.isArray(j.priorCliSessionIds) ? j.priorCliSessionIds : [])]) if (typeof id === 'string' && /^[0-9a-zA-Z-]{8,}$/.test(id)) { ids.add(id); any = true; }
+    }
   }
+  if (any) profilesUsed++;
 }
 
 // ---- 2. their transcripts
@@ -119,7 +133,7 @@ const sumFrom = (from, to) => Object.entries(perDay).reduce((s, [d, v]) => s + (
 const all = Object.values(perDay).reduce((s, v) => s + v, 0);
 const topModels = Object.entries(models).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([model, tokens]) => ({ model, tokens }));
 done({
-  ok: true, account, empty: all === 0, sessions: ids.size, files: files.length, scanned, reused, pending, partial: pending > 0, ms: Date.now() - t0,
+  ok: true, account, empty: all === 0, profiles: profilesUsed, sessions: ids.size, files: files.length, scanned, reused, pending, partial: pending > 0, ms: Date.now() - t0,
   today: perDay[ago(0)] || 0, yesterday: perDay[ago(1)] || 0, d7: sumFrom(ago(6)), prev7: sumFrom(ago(13), ago(7)), d30: sumFrom(ago(29)), all,
   since: first, last, days, models: topModels, generated: new Date().toISOString()
 });
