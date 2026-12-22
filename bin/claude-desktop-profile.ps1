@@ -71,6 +71,11 @@ switch ($Command.ToLower()) {
         # this profile's Code sessions read skills from ITS config folder, so give it the theme picker (if the kit's copy is installed)
         $modSrc = Join-Path $env:USERPROFILE '.local\claude-kit\mods\backdrop-themes'
         if (Test-Path $modSrc) { try { $sk = Join-Path $cfg 'skills\backdrop-themes'; New-Item -ItemType Directory -Force $sk | Out-Null; Copy-Item (Join-Path $modSrc '*') $sk -Recurse -Force; 'theme picker installed for this profile (/backdrop in a Code session)' } catch { "could not install the theme picker: $($_.Exception.Message)" } }
+        # the chat mods too, when they were installed with the kit
+        foreach ($cm in @('cache-keeper', 'goal-meter', 'collision-guard')) {
+            $cs = Join-Path $env:USERPROFILE ".local\claude-kit\mods\$cm"
+            if (Test-Path $cs) { try { $sk = Join-Path $cfg "skills\$cm"; New-Item -ItemType Directory -Force $sk | Out-Null; Copy-Item (Join-Path $cs '*') $sk -Recurse -Force; "chat mod installed for this profile: $cm" } catch { "could not install ${cm}: $($_.Exception.Message)" } }
+        }
         if (-not $NoShortcut) {
             $title = if ($Label) { $Label } else { (Get-Culture).TextInfo.ToTitleCase($Name) }
             $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) ("Claude - $title.lnk")
@@ -83,6 +88,8 @@ switch ($Command.ToLower()) {
             if (Test-Path $iconSrc) { try { & $iconSrc -Name $title -Out $ico | Out-Null; if (Test-Path $ico) { $l.IconLocation = "$ico,0"; $iconSet = $true } } catch { } }
             if (-not $iconSet) { try { $ex = Get-SharedExe; if ($ex -and $ex -notmatch 'WindowsApps') { $l.IconLocation = $ex + ',0' } } catch { } }
             $l.Save(); "desktop shortcut: $lnk"
+            # the same shortcut in the Start Menu, so typing the profile's name (or "Claude") in Windows search finds and opens it
+            try { $sm = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'; New-Item -ItemType Directory -Force $sm | Out-Null; Copy-Item $lnk (Join-Path $sm (Split-Path $lnk -Leaf)) -Force; "start menu shortcut: Claude - $title" } catch { "could not add the Start Menu shortcut: $($_.Exception.Message)" }
         }
         "start it with:  claude-desktop-profile desktop $Name   (then sign in once in that window)"
     }

@@ -12,11 +12,19 @@ $me     = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 New-Item -ItemType Directory -Force $state | Out-Null
 
 function Remove-DenyRules {
-    $acl = Get-Acl $key
-    $rules = @($acl.Access | Where-Object { $_.AccessControlType -eq 'Deny' -and $_.IdentityReference.Value -eq $me })
-    foreach ($r in $rules) { [void]$acl.RemoveAccessRule($r) }
-    if ($rules.Count) { Set-Acl $key $acl }
-    return $rules.Count
+    # Set-Acl asks for more rights than the deny rule leaves open, so it fails on a key this script locked earlier ("Requested registry access
+    # is not allowed"). A handle opened for permission changes only does not.
+    $sub = ($key -replace '^HKCU:\\', '')
+    $R = [Security.AccessControl.RegistryRights]
+    $rk = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($sub, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, ($R::ChangePermissions -bor $R::ReadPermissions))
+    if (-not $rk) { return 0 }
+    try {
+        $acl = $rk.GetAccessControl()
+        $rules = @($acl.Access | Where-Object { $_.AccessControlType -eq 'Deny' -and $_.IdentityReference.Value -eq $me })
+        foreach ($r in $rules) { [void]$acl.RemoveAccessRule($r) }
+        if ($rules.Count) { $rk.SetAccessControl($acl) }
+        return $rules.Count
+    } finally { $rk.Close() }
 }
 
 if ($Remove) {

@@ -1,0 +1,5 @@
+{
+  "name": "collision-guard",
+  "version": "0.1.0",
+  "description": "Stops two Claude chats from overwriting each other's files: asks before editing a file another chat touched in the last 30 minutes."
+}

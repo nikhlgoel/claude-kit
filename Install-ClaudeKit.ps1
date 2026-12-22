@@ -61,12 +61,24 @@ if ($Uninstall) {
     Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match $keeperPath -and $_.Name -match 'powershell' } | ForEach-Object { $pid0 = $_.ProcessId; Do-System "stop keeper (pid $pid0)" { Stop-Process -Id $pid0 -Force -ErrorAction SilentlyContinue } }
     if (Test-Path $Startup) { Do-System 'remove keeper login entry' { Remove-Item $Startup -Force } }
     if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) { Do-System 'remove weekly check task' { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false } }
-    $modCopies = @((Join-Path $UserHome '.claude\skills\backdrop-themes'), (Join-Path $UserHome '.local\claude-kit\mods\backdrop-themes'))
-    foreach ($p in (Get-RegistryProfiles)) { $modCopies += (Join-Path (Get-ConfigDir $p) 'skills\backdrop-themes') }
+    $modCopies = @()
+    foreach ($mn in @('backdrop-themes', 'cache-keeper', 'goal-meter', 'collision-guard')) {
+        $modCopies += (Join-Path $UserHome ".claude\skills\$mn"), (Join-Path $UserHome ".local\claude-kit\mods\$mn")
+        foreach ($p in (Get-RegistryProfiles)) { $sk = Join-Path (Get-ConfigDir $p) 'skills'; if (-not (Test-Path $sk) -or -not (Get-Item $sk -Force).LinkType) { $modCopies += (Join-Path $sk $mn) } }
+    }
     foreach ($mod in ($modCopies | Select-Object -Unique)) { if (Test-Path -LiteralPath $mod) { Do-It "remove theme mod copy $mod" { Remove-Item -LiteralPath $mod -Recurse -Force } } }
     if (Test-Path $ManifestFile) { foreach ($n in (Get-Content $ManifestFile -Encoding UTF8)) { $p = Join-Path $Bin $n; if ($n -and (Test-Path $p)) { Do-It "remove $n" { Remove-Item $p -Force } } }; Do-It 'remove manifest' { Remove-Item $ManifestFile -Force } }
     $lt = Join-Path $CP 'launcher.txt'; if (Test-Path $lt) { Do-It 'remove launcher.txt' { Remove-Item $lt -Force } }
     $off = Join-Path $UserHome '.local\claude-kit\themes-off'; if (Test-Path $off) { Do-It 'remove the themes-off marker' { Remove-Item $off -Force } }
+    # put the plain "Claude" Start Menu entry back (the newest hidden copy) and stop hiding it
+    $hm = Join-Path $UserHome '.local\claude-kit\hide-default-claude-shortcut'; if (Test-Path $hm) { Do-It 'stop hiding the plain Claude Start Menu entry' { Remove-Item $hm -Force } }
+    $hd = Join-Path $UserHome '.local\claude-kit\hidden-shortcuts'
+    if (Test-Path $hd) {
+        $back = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Claude.lnk'
+        $newest = Get-ChildItem $hd -Filter 'Claude-*.lnk' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($newest -and -not (Test-Path -LiteralPath $back)) { Do-It 'restore the plain Claude Start Menu entry' { Copy-Item -LiteralPath $newest.FullName -Destination $back -Force } }
+        Do-It 'remove the hidden-shortcuts folder' { Remove-Item $hd -Recurse -Force }
+    }
     Say ''; Say 'Uninstalled. Backups of anything the installer replaced are in ~\.local\bin\kit-backup\ (restore by copying back).'
     return
 }
@@ -125,6 +137,23 @@ if (Test-Path $modSrc) {
     if ($installMod) { $off = Join-Path $UserHome '.local\claude-kit\themes-off'; if (Test-Path $off) { Do-It 'allow themes again (clear the themes-off marker)' { Remove-Item $off -Force } } }
     if ($installMod) { Do-It "keep a copy for new profiles at $modStable" { New-Item -ItemType Directory -Force $modStable | Out-Null; Copy-Item (Join-Path $modSrc '*') $modStable -Recurse -Force } }
 }
+# the chat mods (separate from the themes: either can be installed without the other)
+$ChatMods = @('cache-keeper', 'goal-meter', 'collision-guard') | Where-Object { Test-Path (Join-Path $Kit "mods\$_") }
+$installChat = $false
+if (@($ChatMods).Count) {
+    Step 'Chat mods (cache-keeper, goal-meter, collision-guard)'
+    Say '  cache-keeper     keeps a long chat''s prompt cache warm during your breaks, by itself. A keep-alive costs about a tenth of what re-reading the chat'
+    Say '                   from cold costs; it uses a little of your usage and stops near your limits. Check it with /keepwarm status, turn off with /keepwarm off.'
+    Say '  goal-meter       a progress bar above the prompt while a /goal runs.'
+    Say '  collision-guard  asks before one chat overwrites a file another chat edited in the last 30 minutes (chats of the same profile).'
+    $installChat = Ask 'Install the three chat mods?' $true
+    if ($installChat) {
+        foreach ($cm in $ChatMods) {
+            $cs = Join-Path $UserHome ".local\claude-kit\mods\$cm"
+            Do-It "keep a copy for new profiles at $cs" { New-Item -ItemType Directory -Force $cs | Out-Null; Copy-Item (Join-Path $Kit "mods\$cm\*") $cs -Recurse -Force }
+        }
+    }
+}
 # ---------------------------------------------------------------- profiles
 Step 'Profiles'
 $launcher = Join-Path $Bin 'claude-desktop-profile.cmd'
@@ -138,12 +167,20 @@ elseif (-not $DryRun) {
 } else { Say '  (dry run) would offer to create a first profile' }
 
 # ---------------------------------------------------------------- mod into every profile
-if ($installMod) {
-    Step 'Installing the theme picker into your profiles'
-    # A profile's Code sessions read skills from THAT profile's config folder, so each one needs its own copy.
-    $targets = @((Join-Path $UserHome '.claude\skills\backdrop-themes'))
-    foreach ($p in (Get-RegistryProfiles)) { $sk = Join-Path (Get-ConfigDir $p) 'skills'; if (-not (Test-Path $sk) -or -not (Get-Item $sk -Force).LinkType) { $targets += (Join-Path $sk 'backdrop-themes') } }
-    foreach ($t2 in ($targets | Select-Object -Unique)) { Do-It "install mod to $t2" { New-Item -ItemType Directory -Force $t2 | Out-Null; Copy-Item (Join-Path $modSrc '*') $t2 -Recurse -Force } }
+if ($installMod -or $installChat) {
+    Step 'Installing the mods into your profiles'
+    # A profile's Code sessions read skills from THAT profile's config folder, so each one needs its own copy
+    # (a profile whose skills folder is a link to ~\.claude\skills already sees the shared copy).
+    $skillRoots = @((Join-Path $UserHome '.claude\skills'))
+    foreach ($p in (Get-RegistryProfiles)) { $sk = Join-Path (Get-ConfigDir $p) 'skills'; if (-not (Test-Path $sk) -or -not (Get-Item $sk -Force).LinkType) { $skillRoots += $sk } }
+    $toInstall = @(); if ($installMod) { $toInstall += [pscustomobject]@{ Name = 'backdrop-themes'; Src = $modSrc } }
+    if ($installChat) { foreach ($cm in $ChatMods) { $toInstall += [pscustomobject]@{ Name = $cm; Src = (Join-Path $Kit "mods\$cm") } } }
+    foreach ($m in $toInstall) {
+        foreach ($root in ($skillRoots | Select-Object -Unique)) {
+            $t2 = Join-Path $root $m.Name; $from = $m.Src
+            Do-It "install $($m.Name) to $t2" { New-Item -ItemType Directory -Force $t2 | Out-Null; Copy-Item (Join-Path $from '*') $t2 -Recurse -Force }
+        }
+    }
 }
 # ---------------------------------------------------------------- own Desktop build = whole-window themes
 if ($installMod -and -not $DryRun) {
@@ -158,7 +195,9 @@ if ($installMod -and -not $DryRun) {
         $noDesktop = (-not (Test-Path $desk)) -and (-not $script:PackagedInstall)
         if ($noDesktop) { Say '  Claude Desktop is not installed on this PC, so this step also installs it: the kit downloads Anthropic''s own signed copy for your profile.' }
         foreach ($name in $todo) {
-            if (Ask "Run profile '$name' on its own Claude Desktop build with whole-window themes?" ($todo.Count -eq 1 -or $noDesktop)) {
+            # -Yes never starts a 320 MB download for a profile that exists already; it does so only when Claude Desktop is not installed at all
+            $defaultOwn = if ($Yes) { $noDesktop } else { ($todo.Count -eq 1 -or $noDesktop) }
+            if (Ask "Run profile '$name' on its own Claude Desktop build with whole-window themes?" $defaultOwn) {
                 Do-System "download and set up the own build for $name" { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $unpackTool $name }
             }
         }
@@ -187,6 +226,25 @@ End If
         New-Item -ItemType Directory -Force (Split-Path $Startup) | Out-Null
         [IO.File]::WriteAllText($Startup, $vbs, $Enc)
         Start-Process wscript.exe -ArgumentList '//B', '//Nologo', "`"$Startup`""
+    }
+}
+
+Step 'Optional: keep the plain "Claude" entry out of the Start Menu and search'
+Say '  Windows search lists your profiles ("Claude - <Name>") and also the plain "Claude" entry, which opens the DEFAULT profile. Claude Desktop recreates it'
+Say '  on every launch or update. This moves it out of the Start Menu (to ~\.local\claude-kit\hidden-shortcuts, nothing is deleted); the profile keeper repeats it.'
+Say '  Start the keeper (previous step) to keep it hidden after updates. Undo: move the file back, or -Uninstall.'
+if (Ask 'Hide the plain "Claude" Start Menu entry?' $true) {
+    Do-It 'hide the plain Claude entry' {
+        $mk = Join-Path $UserHome '.local\claude-kit\hide-default-claude-shortcut'
+        New-Item -ItemType Directory -Force (Split-Path $mk) | Out-Null; [IO.File]::WriteAllText($mk, 'present', $Enc)
+        $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Claude.lnk'
+        if (Test-Path -LiteralPath $lnk) {
+            $sh = New-Object -ComObject WScript.Shell; $l = $sh.CreateShortcut($lnk)
+            if ($l.TargetPath -match 'claude\.exe$' -and -not $l.Arguments) {
+                $dest = Join-Path $UserHome '.local\claude-kit\hidden-shortcuts'; New-Item -ItemType Directory -Force $dest | Out-Null
+                Move-Item -LiteralPath $lnk -Destination (Join-Path $dest ('Claude-' + $stamp + '.lnk')) -Force
+            }
+        }
     }
 }
 

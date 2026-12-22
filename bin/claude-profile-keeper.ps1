@@ -189,6 +189,24 @@ function Invoke-Pass {
     }
 }
 
+# Optional (marker file written by the installer): keep the plain "Claude" entry out of the Start Menu / Windows search, so search shows only the named
+# profiles. Claude Desktop recreates that entry on every launch or update; it opens the DEFAULT profile, which is rarely the one you mean.
+# The shortcut is moved (never deleted) to ~\.local\claude-kit\hidden-shortcuts, so putting it back is a file move.
+function Hide-DefaultClaudeShortcut {
+    $marker = Join-Path $env:USERPROFILE '.local\claude-kit\hide-default-claude-shortcut'
+    if (-not (Test-Path $marker)) { return }
+    $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+    $lnk = Join-Path $programs 'Claude.lnk'
+    if (-not (Test-Path -LiteralPath $lnk)) { return }
+    $sh = New-Object -ComObject WScript.Shell
+    $l = $sh.CreateShortcut($lnk)
+    if ($l.TargetPath -notmatch 'claude\.exe$' -or $l.Arguments) { return }   # only the plain launcher; never a shortcut that names a profile
+    $dest = Join-Path $env:USERPROFILE '.local\claude-kit\hidden-shortcuts'
+    New-Item -ItemType Directory -Force $dest | Out-Null
+    Move-Item -LiteralPath $lnk -Destination (Join-Path $dest ('Claude-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.lnk')) -Force
+    Write-KeeperLog 'moved the plain Claude Start Menu entry to hidden-shortcuts (it opens the default profile)'
+}
+
 $keeperMutex = $null
 if (-not $Once) {
     # Only one looping keeper per user, whatever launched it.
@@ -205,6 +223,7 @@ function Compress-KeeperMemory {
 }
 do {
     try { Invoke-Pass } catch { Write-KeeperLog ("ERROR: " + $_.Exception.Message) }
+    try { Hide-DefaultClaudeShortcut } catch { Write-KeeperLog ("ERROR (start menu entry): " + $_.Exception.Message) }
     if (-not $Once) { Compress-KeeperMemory; Start-Sleep -Seconds $PollSeconds }
 } while (-not $Once)
 

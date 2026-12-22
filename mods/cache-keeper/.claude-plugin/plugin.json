@@ -1,0 +1,5 @@
+{
+  "name": "cache-keeper",
+  "version": "0.1.0",
+  "description": "Keeps a chat's prompt cache warm while you are away (cheap cache-read pings), stops when going cold is cheaper, and shows the countdown."
+}

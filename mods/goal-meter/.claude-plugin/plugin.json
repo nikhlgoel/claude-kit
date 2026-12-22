@@ -1,0 +1,6 @@
+{
+  "name": "goal-meter",
+  "version": "0.1.0",
+  "description": "A progress bar above the prompt while a /goal runs: tasks done, percent, time elapsed and a rough time left.",
+  "types": "./types/index.d.ts"
+}

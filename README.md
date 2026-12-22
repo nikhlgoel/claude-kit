@@ -33,10 +33,12 @@ Node.js is optional: only `claude-doctor` and `claude-usage` use it.
 | `claude-doctor` | Checks everything and explains problems. `-Fix` repairs the safe ones. Read-only by default. |
 | `claude-usage` / `claude-usage html` | Token usage per profile: today, 7 days, 30 days, all time. `html` opens a dashboard. |
 | Theme picker | Type `/backdrop` in a Code session (see below). |
+| Chat mods | `cache-keeper`, `goal-meter` and `collision-guard`, installed into every profile (see "Chat mods" below). |
 | `claude-theme-remove` | Takes the theme system out and keeps Claude as Anthropic ships it. `-DryRun` shows what it would do, `-Yes` skips the question. The kit installer can bring themes back. |
 | `claude-app-theme <name>` | Paints your theme over the whole window of a profile that runs its own build. Applied automatically by `claude-app-unpack`. `-Status` shows if it is on, `-Remove` restores the original files exactly. |
 | Optional: sign-in router | When a login page says "open Claude", the link goes to the profile that is waiting. |
 | Optional: keeper | If an update restarts Claude Desktop as a blank window, it closes it and reopens your profiles. |
+| Start Menu entries | Every profile gets "Claude - <Name>" in the Start Menu, so typing its name in Windows search opens it. The installer can also move the plain "Claude" entry (it opens the default profile and comes back with every update) out of the Start Menu; the keeper keeps it out. Nothing is deleted, the file is in `~\.local\claude-kit\hidden-shortcuts`. |
 | Optional: weekly check | `claude-doctor` every Monday (read-only). The result is written to `%LOCALAPPDATA%\claude-uri-router\doctor-weekly.log`. |
 
 ## Themes
@@ -107,6 +109,16 @@ New-Item -Path HKLM:\SOFTWARE\Policies\Claude -Force; New-ItemProperty HKLM:\SOF
 ```
 
 Undo: `Remove-ItemProperty HKLM:\SOFTWARE\Policies\Claude -Name disableAutoUpdates`.
+
+## Chat mods
+
+Three small mods for Code sessions, installed by the kit installer (one question, default yes) into every profile, and into profiles you create later. They are separate from the themes.
+
+- **cache-keeper** keeps a long chat's prompt cache warm while you take a break, by itself. Re-reading a big chat from cold costs several times what a short keep-alive costs, so it sends a tiny hidden keep-alive only when that is cheaper, learns how long your breaks usually are, and stops near your usage limits. The keep-alives never appear in the chat. `/keepwarm status` shows what it did and a running estimate of what it saved (an estimate from Anthropic's published price ratios, not a bill), `/keepwarm off` and `/keepwarm on` switch it, `/keepwarm <minutes>` sets a longest wait, `/keepwarm auto` goes back to learning.
+- **goal-meter** shows a progress bar above the prompt while a `/goal` runs: tasks done, percent and time (a time estimate appears after two finished tasks).
+- **collision-guard** asks before Edit or Write changes a file that another chat of the same profile edited in the last 30 minutes. Chats of different profiles do not see each other. If the guard itself fails it lets your edit through; if it needs to ask and nobody can answer (an unattended run) it refuses that one edit.
+
+Each one only watches or adds to a session; none changes your prompts, tool calls or results. Remove them with `Install.cmd -Uninstall`.
 
 ## Removing the themes
 
