@@ -37,6 +37,9 @@ function sessionFiles(dir, out) {   // local_*.json in the organization folder a
   return out;
 }
 function newestActivity(acc) { let best = 0; for (const org of lsDirs(path.join(sessRoot, acc))) if (org.isDirectory()) for (const f of sessionFiles(path.join(sessRoot, acc, org.name), [])) { try { best = Math.max(best, fs.statSync(f).mtimeMs) } catch { } } return best }
+const EMPTY = { ok: true, empty: true, days: [], today: 0, yesterday: 0, d7: 0, prev7: 0, d30: 0, all: 0 };
+// an account id is a UUID: anything else (a path, a wildcard) is refused, so the value can never steer the reading anywhere else
+if (ACCOUNT && !/^[0-9a-f-]{20,64}$/i.test(ACCOUNT)) { done(Object.assign({ account: '', reason: 'bad-account' }, EMPTY)); return }
 let account = ACCOUNT;
 if (!account) account = accounts.map(a => [a, newestActivity(a)]).sort((x, y) => y[1] - x[1]).map(x => x[0])[0] || '';
 if (!account) { done({ ok: true, account: '', empty: true, reason: 'no-sessions-folder', days: [], today: 0, yesterday: 0, d7: 0, prev7: 0, d30: 0, all: 0 }); return }

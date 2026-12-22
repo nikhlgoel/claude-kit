@@ -234,7 +234,8 @@
   function mount() {
     if (document.hidden) return;
     var host = findHost();
-    if (!host) { if (state.pop) { state.pop = false; closePop(); } if (root && root.parentNode) root.parentNode.removeChild(root); return; }
+    // not on the home screen, or the account is not known (then there are no numbers to show, and never another account's): nothing is drawn
+    if (!host || !state.who || !state.who.uuid) { if (state.pop) { state.pop = false; closePop(); } if (root && root.parentNode) root.parentNode.removeChild(root); return; }
     ensureStyle(); if (!root) { build(); draw(); }
     if (!state.pop && root.classList.contains('pop')) closePop();
     var sig = host.col && host.col.tagName + '|' + Math.round(host.width);
@@ -248,18 +249,27 @@
       if (need) state.compactH = Math.round(root.getBoundingClientRect().height);   // the gap to leave if the card is lifted out as a floating panel
     }
   }
-  function loop() { try { mount(); } catch (e) { } }
+  var lastFull = 0;
+  function loop(force) {   // the search for the right place scans the page, so it runs every 2 s (at once after a resize, or when the card is not in the page)
+    if (!force && root && root.parentNode && !state.pop && Date.now() - lastFull < 2000) return;
+    lastFull = Date.now(); try { mount(); } catch (e) { }
+  }
 
   window.__kitUsage = {
     v: VERSION,
     who: function () {   // which account is this window signed in to? asked of the page's own account endpoint (cached for the life of the page)
       var now = Date.now(), reply = function () { return { uuid: state.who && state.who.uuid || null, name: state.who && state.who.name || '', visible: !!(root && root.parentNode), home: isHome() }; };
-      if (state.who && now - state.whoAt < 600000) return Promise.resolve(reply());
-      if (state.busy) return Promise.resolve(reply()); state.busy = true;
-      return fetch('/api/account', { credentials: 'same-origin', headers: { accept: 'application/json' } }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (state.who && now - state.whoAt < 120000) return Promise.resolve(reply());
+      if (state.busy && now - state.busyAt < 15000) return Promise.resolve(reply()); state.busy = true; state.busyAt = now;
+      var ctl = typeof AbortController === 'function' ? new AbortController() : null, to = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) { } }, 10000) : 0;
+      return fetch('/api/account', { credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctl ? ctl.signal : undefined }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+        clearTimeout(to);
         var a = j && (j.account || j) || {}; var uuid = a.uuid || a.account_uuid || a.id || null, name = a.display_name || a.full_name || a.name || (j && (j.display_name || j.full_name)) || '';
-        state.who = { uuid: uuid, name: String(name || '').trim().split(/\s+/)[0] || '' }; state.whoAt = Date.now(); state.busy = false; draw(); return reply();
-      }).catch(function () { state.busy = false; state.who = state.who || { uuid: null, name: '' }; state.whoAt = Date.now() - 540000; return reply(); });
+        var before = state.who && state.who.uuid;
+        state.who = { uuid: uuid, name: String(name || '').trim().split(/\s+/)[0] || '' }; state.whoAt = Date.now(); state.busy = false;
+        if (before && before !== uuid) state.data = undefined;   // another account signed in without a page reload: its own numbers only, never the previous ones
+        draw(); mount(); return reply();
+      }).catch(function () { clearTimeout(to); state.busy = false; state.who = state.who || { uuid: null, name: '' }; state.whoAt = Date.now() - 90000; mount(); return reply(); });   // try again in 30 s; meanwhile an unknown account draws nothing
     },
     set: function (d) { state.data = d === null ? undefined : d; draw(); mount(); },
     reset: function () { state.data = undefined; state.who = null; state.whoAt = 0; draw(); },

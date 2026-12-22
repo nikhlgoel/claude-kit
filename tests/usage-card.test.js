@@ -85,6 +85,12 @@ const bothB = runAll('--account', B);
 check('another account stays separate across profiles (1000 + 7)', bothB.all === 1007, bothB.all);
 check('a profile that is listed twice, or shares a folder, is not counted twice', (() => { fs.writeFileSync(path.join(HOME, '.claude-profiles', 'registry.json'), JSON.stringify({ profiles: { first: { desktop_dir: DATA, config_dir: CFG }, again: { desktop_dir: DATA, config_dir: CFG }, second: { desktop_dir: DATA2, config_dir: CFG2 } } })); return runAll('--account', A).all === both.all })(), '');
 
+// ---- an account id that is not a plain UUID is refused (it must never steer the reading to other folders)
+for (const bad of ['..', '../x', 'a b c', '*', A + '/../' + B, 'x'.repeat(80)]) {
+  const r = run('--account', bad);
+  check('a bad account id is refused and counts nothing: ' + bad.slice(0, 20), r.ok === true && r.empty === true && r.all === 0 && r.reason === 'bad-account', r);
+}
+
 const none = cp.spawnSync(process.execPath, [script, '--data-dir', path.join(T, 'nothing-here'), '--config-dirs', CFG], { encoding: 'utf8' });
 check('a profile that has no sessions folder at all answers "empty" instead of failing', JSON.parse(none.stdout).empty === true, none.stdout);
 

@@ -251,8 +251,9 @@
       });
     }
     function usageTick(wc, force) {
-      if (!isApp(wc) || wc.__kitUsageBusy) return Promise.resolve();
-      wc.__kitUsageBusy = true; var finish = function () { wc.__kitUsageBusy = false; };
+      if (!isApp(wc)) return Promise.resolve();
+      if (wc.__kitUsageBusy && Date.now() - (wc.__kitUsageBusyAt || 0) < 60000) return Promise.resolve();   // one at a time; a tick stuck for a minute is given up
+      wc.__kitUsageBusy = true; wc.__kitUsageBusyAt = Date.now(); var finish = function () { wc.__kitUsageBusy = false; };
       if (fs.existsSync(off) || fs.existsSync(cardOff)) return wc.executeJavaScript("window.__kitUsage&&window.__kitUsage.unmount&&window.__kitUsage.unmount();0").catch(function () {}).then(finish, finish);
       var ui = cardUiCode(); if (!ui) { finish(); return Promise.resolve(); }
       return Promise.resolve(wc.__kitUsageKey === ui.key ? 0 : wc.executeJavaScript(ui.code).then(function () { wc.__kitUsageKey = ui.key; wc.__kitUsageAt = 0; wc.__kitUsageAcct = undefined; }))
@@ -261,8 +262,9 @@
           if (!who) return;
           // support line in the log (structure only, no content): where the card looked and whether it found the prompt box
           if (wc.__kitUsageVis !== !!who.visible || wc.__kitUsageDbg !== ui.key) { wc.__kitUsageDbg = ui.key; wc.__kitUsageVis = !!who.visible; wc.executeJavaScript("JSON.stringify(window.__kitUsage.debug())").then(function (d) { log("usage card: " + d); }).catch(function () {}); }
-          var acct = who.uuid || "", changed = wc.__kitUsageAcct !== acct;
-          function load() { return runProvider(acct).then(function (data) { wc.__kitUsageAt = Date.now(); if (!data) return; return wc.executeJavaScript("window.__kitUsage.set(" + JSON.stringify(data) + ")"); }); }
+          if (!who.uuid) return;   // the page could not say which account this is: show nothing rather than another account's numbers
+          var acct = who.uuid, changed = wc.__kitUsageAcct !== acct;
+          function load() { return runProvider(acct).then(function (data) { wc.__kitUsageAt = Date.now(); if (!data) return; return wc.executeJavaScript("window.__kitUsage.set(JSON.parse(" + JSON.stringify(JSON.stringify(data)) + "))"); }); }
           if (changed) { wc.__kitUsageAcct = acct; return wc.executeJavaScript("window.__kitUsage.set(null)").then(load); }   // another account: its own numbers, never the old ones
           if (!force && (!wc.__kitUsageAt ? false : (!who.visible || Date.now() - wc.__kitUsageAt < 120000))) return;
           return load();
@@ -274,6 +276,8 @@
     function watchQuit() {
       try {
         fs.watch(path.join(ud, "theme"), { persistent: false }, function (_ev, name) {
+          if (name === "disable") { schedule(); wcs.forEach(function (wc) { usageSoon(wc, 400); }); return; }
+          if (name === "no-usage-card") { wcs.forEach(function (wc) { usageSoon(wc, 300); }); return; }
           if (name !== "quit") return;
           try { if (fs.existsSync(quitFile)) { fs.unlinkSync(quitFile); log("quit requested by the kit"); A.quit(); } } catch (e) {}
         });
