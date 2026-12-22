@@ -215,6 +215,8 @@
       // a new document starts without our CSS: forget what was applied and rebuild once (dom-ready and did-finish-load are coalesced by the queue)
       var go = function () { if (isApp(wc)) { wc.__kitKey = null; wc.__kitBase = null; var st = readState(); if (st) { try { NT.themeSource = st.mode; } catch (e) {} } refresh(wc); } };
       wc.on("did-finish-load", go);
+      wc.on("did-finish-load", function () { wc.__kitUsageKey = null; wc.__kitUsageAt = 0; wc.__kitUsageAcct = undefined; usageSoon(wc, 1500); });
+      wc.on("did-navigate-in-page", function () { usageSoon(wc, 400); });
       wc.on("dom-ready", function () { if (isApp(wc) && !wc.__kitBase) go(); });
     });
     var timer = null, watching = null;
@@ -226,6 +228,47 @@
     }
     // The kit's tools (update, restart) must not force-kill a signed-in app: a kill during a token refresh can lose the new token. They write a file named
     // "quit" into this folder instead; the app then quits the normal way, saving its sign-in and session state first. A leftover file is removed at start.
+    // ---- the usage card on the home screen. usage-card.js (drawn inside the page) and claude-usage-card.js (counts one account's tokens) are read from the kit folder,
+    // so they can be updated without touching the app. Which account is signed in is asked of the page itself; the counting runs in a separate low-priority process.
+    var kitBin = path.join(os.homedir(), ".local", "bin"), cardUi = path.join(kitBin, "app-theme", "usage-card.js"), cardProv = path.join(kitBin, "claude-usage-card.js");
+    var cardOff = path.join(ud, "theme", "no-usage-card"), uiCache = { key: "", code: "" }, provCache = {};
+    function cardUiCode() { try { var st = fs.statSync(cardUi), key = st.mtimeMs + ":" + st.size; if (uiCache.key !== key) uiCache = { key: key, code: fs.readFileSync(cardUi, "utf8") }; return uiCache; } catch (e) { return null; } }
+    function runProvider(uuid) {
+      return new Promise(function (resolve) {
+        var hit = provCache[uuid || ""]; if (hit && Date.now() - hit.at < 120000) return resolve(hit.data);
+        // Electron's own utility process (this app has run-as-node switched off, so the app's exe must never be started with a script). It runs the counter in
+        // the background without a window and is ended after 90 seconds at the latest.
+        var out = "", err = "", code = null, done = false, child;
+        if (!E.utilityProcess || !E.utilityProcess.fork) { log("usage card: this Electron has no utilityProcess"); return resolve(null); }
+        try { child = E.utilityProcess.fork(cardProv, ["--data-dir", ud, "--config-dirs", dirs().join(";"), "--account", uuid || ""], { stdio: "pipe", serviceName: "claude-kit-usage" }); } catch (e) { log("usage card: could not start the counter: " + (e && e.message)); return resolve(null); }
+        log("usage card: counter started");
+        var killer = setTimeout(function () { if (!done) { log("usage card: counter took over 90 s, ended"); try { child.kill(); } catch (e) {} } }, 90000);
+        child.on("spawn", function () { try { os.setPriority(child.pid, 10); } catch (e) {} });
+        if (child.stdout) { child.stdout.on("data", function (d) { out += d; if (out.length > 300000) { try { child.kill(); } catch (e) {} } }); child.stdout.on("end", function () { setTimeout(end, 150); }); }
+        if (child.stderr) child.stderr.on("data", function (d) { if (err.length < 400) err += d; });
+        var end = function () { if (done) return; done = true; clearTimeout(killer); var j = null; try { j = JSON.parse(out.trim().split("\n").pop()); } catch (e) {} if (!(j && j.ok)) log("usage card: no result from the counter (exit " + code + ", " + out.length + " bytes" + (err ? ", " + err.replace(/\s+/g, " ").slice(0, 160) : "") + ")"); if (j && j.ok) log("usage card: counted " + j.files + " transcripts of " + j.sessions + " sessions in " + j.ms + " ms" + (j.partial ? " (partial, " + j.pending + " left)" : "")); if (j && j.ok) provCache[uuid || ""] = { at: j.partial ? Date.now() - 105000 : Date.now(), data: j }; resolve(j && j.ok ? j : null); };
+        child.on("exit", function (c) { code = c; setTimeout(end, 400); }); try { child.on("error", function (e) { log("usage card: counter error " + (e && e.message)); end(); }); } catch (e) {}
+      });
+    }
+    function usageTick(wc, force) {
+      if (!isApp(wc) || wc.__kitUsageBusy) return Promise.resolve();
+      wc.__kitUsageBusy = true; var finish = function () { wc.__kitUsageBusy = false; };
+      if (fs.existsSync(off) || fs.existsSync(cardOff)) return wc.executeJavaScript("window.__kitUsage&&window.__kitUsage.unmount&&window.__kitUsage.unmount();0").catch(function () {}).then(finish, finish);
+      var ui = cardUiCode(); if (!ui) { finish(); return Promise.resolve(); }
+      return Promise.resolve(wc.__kitUsageKey === ui.key ? 0 : wc.executeJavaScript(ui.code).then(function () { wc.__kitUsageKey = ui.key; wc.__kitUsageAt = 0; wc.__kitUsageAcct = undefined; }))
+        .then(function () { return wc.executeJavaScript("window.__kitUsage ? window.__kitUsage.who() : null"); })
+        .then(function (who) {
+          if (!who) return;
+          // support line in the log (structure only, no content): where the card looked and whether it found the prompt box
+          if (wc.__kitUsageVis !== !!who.visible || wc.__kitUsageDbg !== ui.key) { wc.__kitUsageDbg = ui.key; wc.__kitUsageVis = !!who.visible; wc.executeJavaScript("JSON.stringify(window.__kitUsage.debug())").then(function (d) { log("usage card: " + d); }).catch(function () {}); }
+          var acct = who.uuid || "", changed = wc.__kitUsageAcct !== acct;
+          function load() { return runProvider(acct).then(function (data) { wc.__kitUsageAt = Date.now(); if (!data) return; return wc.executeJavaScript("window.__kitUsage.set(" + JSON.stringify(data) + ")"); }); }
+          if (changed) { wc.__kitUsageAcct = acct; return wc.executeJavaScript("window.__kitUsage.set(null)").then(load); }   // another account: its own numbers, never the old ones
+          if (!force && (!wc.__kitUsageAt ? false : (!who.visible || Date.now() - wc.__kitUsageAt < 120000))) return;
+          return load();
+        }).catch(function (e) { log("usage card: " + (e && e.message)); }).then(finish, finish);
+    }
+    function usageSoon(wc, ms) { clearTimeout(wc.__kitUsageT); wc.__kitUsageT = setTimeout(function () { usageTick(wc); }, ms); }
     var quitFile = path.join(ud, "theme", "quit");
     try { fs.unlinkSync(quitFile); } catch (e) {}
     function watchQuit() {
@@ -236,7 +279,7 @@
         });
       } catch (e) {}
     }
-    A.whenReady().then(function () { watch(); watchQuit(); applyAll(); }).catch(function () {});
+    A.whenReady().then(function () { watch(); watchQuit(); applyAll(); setInterval(function () { wcs.forEach(function (wc) { usageTick(wc); }); }, 20000); }).catch(function () {});
     A.on("before-quit", function () { try { NT.themeSource = ORIG_SOURCE; } catch (e) {} });
   } catch (e) {}
 })();
