@@ -28,7 +28,7 @@ Node.js is optional: only `claude-doctor` and `claude-usage` use it.
 |---|---|
 | `claude-desktop-profile add <name>` | Creates a profile (its own data folder, so its own sign-in) and a desktop shortcut "Claude - <Name>" with a generated icon. |
 | `claude-desktop-profile list` / `desktop <name>` | Lists profiles / starts one. |
-| `claude-app-unpack <name>` | Runs ONE profile on its own, current Claude Desktop build, unpacked from Anthropic's signed package (verified, no admin, no auto-update restarts). |
+| `claude-app-unpack <name>` | Runs ONE profile on its own, current Claude Desktop build, unpacked from Anthropic's signed package (verified, no admin). `-NoRestart` registers the new build without touching the open window. Profiles on their own build then keep themselves up to date (see below). |
 | `claude-update [name\|all] [-Check]` | Brings profiles to the newest version and tells you when a newer build exists. |
 | `claude-doctor` | Checks everything and explains problems. `-Fix` repairs the safe ones. Read-only by default. |
 | `claude-usage` / `claude-usage html` | Token usage per profile: today, 7 days, 30 days, all time. `html` opens a dashboard. |
@@ -74,6 +74,19 @@ included, in every session, and keeps text readable on light and dark themes.
   the in-chat theme is used instead.
 - To switch the layer off without removing anything, create an empty file named `disable` in the folder `theme` inside the profile's data folder.
 
+## Updates for profiles on their own build
+
+Every time you start a profile that runs its own build (from its shortcut or with `claude-desktop-profile desktop <name>`), the kit looks in the background, at most every 6 hours, whether Anthropic has published a newer Claude Desktop. It never slows the start and does nothing without a network. If there is a newer one it:
+
+1. downloads it and checks Anthropic's signature (a bad package is deleted unrun),
+2. unpacks it into the shared builds folder (one copy for all your profiles) and applies the theme layer,
+3. points the profile at it, so the next start already uses it,
+4. and, if the profile is open, waits until it has been idle for a minute or two and then restarts it onto the new build. It quits the normal way (the same as the tray's Quit), so it can save its sign-in; it is only ended by force if it does not answer for 30 seconds. If you close it yourself in the meantime it simply starts on the new build next time.
+
+The previous build stays on disk for rollback. `CLAUDE_KIT_NO_AUTOUPDATE=1` switches the check off. Profiles on the shared install (no own build) are updated by `claude-update` as before and are never touched by this.
+
+Why the care about closing: Claude refreshes its sign-in token in the background. Ending the app with a force-kill at that moment can lose the new token, and the next start then asks you to sign in again. The kit's own tools therefore never force-kill a profile that can still quit.
+
 ## Keeping Claude Desktop from restarting mid-work (optional, one admin command)
 
 Claude Desktop updates itself and can quit and restart after an idle moment, ending a running session. To turn only that off, run once in an
@@ -88,6 +101,10 @@ Undo: `Remove-ItemProperty HKLM:\SOFTWARE\Policies\Claude -Name disableAutoUpdat
 ## Removing the themes
 
 `claude-theme-remove` (or `Install.cmd -RemoveThemes`) puts every profile's own Claude Desktop copy back to Anthropic's original files, removes the `/backdrop` picker from every profile, forgets the saved theme and stops `claude-app-unpack` from adding the layer again. Close a profile's Claude window first; if one is still open the command says which and you run it again. Profiles, sign-ins, sessions and the kit's other tools are not touched. To bring themes back, run the kit installer again and accept the theme picker.
+
+## Why Claude sometimes asks you to sign in again
+
+Things the kit cannot change: Anthropic's servers can ask for a fresh sign-in when the last one is "too old", and a refresh token can be rejected after a long time offline. Things worth checking on your PC: the Windows clock must be in sync (the Windows Time service stopped, or a clock that is a minute or more off, makes token timing go wrong: `w32tm /query /status`), Claude should be quit from the tray or by its window rather than by a crash or a Windows shutdown, and the Start Menu entry `Claude` that a newer Claude build writes itself opens the default profile, not yours: start your profiles from their own shortcuts.
 
 ## Known limits
 
